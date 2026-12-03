@@ -63,6 +63,7 @@
     "sdlc",
     "semver",
     "shellcheck",
+    "shfmt",
     "sidecar",
     "sidecars",
     "speckit",

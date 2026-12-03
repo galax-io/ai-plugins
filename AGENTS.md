@@ -24,6 +24,7 @@ skill precisely because "raise the Gatling plugin" rarely names the language.
 ## Commands
 
 ```bash
+# format  scripts/install-hooks.sh once per clone (brew install lefthook shfmt); the hook runs lefthook.yml, CI checks the same
 npm run sync
 ```
 
