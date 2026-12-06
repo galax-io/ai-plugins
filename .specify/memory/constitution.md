@@ -1,16 +1,9 @@
 <!--
 Sync Impact Report
-Version change: (template) -> 1.0.0
-Bump rationale: MAJOR, the first ratified constitution of galax-io/ai-plugins.
+Version change: 1.0.0 -> 1.1.0
+Bump rationale: MINOR, adds Principle 8 (Test-Driven Development, NON-NEGOTIABLE) and the documentation-only comments rule, backed by `.specify/memory/tdd-profile.md`.
 Sections:
-  - Precedence (new)
-  - Core Principles (new): 1. One authored source, generated manifests; 2. Portable skills;
-    3. Everything bundled is reachable and shippable; 4. Every plugin change is a version and
-    a release; 5. Fail-closed, dependency-free tooling; 6. Each fact has one owning skill;
-    7. No secrets, no machine paths
-  - Public Contracts and Compatibility (new)
-  - Development Workflow and Quality Gates (new)
-  - Governance (new)
+  - Core Principles: added 8. Test-Driven Development (NON-NEGOTIABLE)
 Templates checked:
   - .specify/templates/plan-template.md: "Constitution Check" is filled per plan from the
     principles below; no change needed (the template is the kit's and is not edited here)
@@ -93,6 +86,20 @@ Rationale: a coordinate written outside the matrix is how a skill goes stale; sk
 
 Rationale: plugins run inside users' agents; anything committed here is public and executes on their machines.
 
+### 8. Test-Driven Development (NON-NEGOTIABLE)
+
+Every behavior change is driven by a test that failed first.
+
+- A test MUST exist and be observed failing, for the right reason, before the code that makes it pass; failure output is recorded in `specs/<feature>/tdd/cycle-log.md`.
+- Test tasks are not optional: `tasks.md` MUST place each behavior's test task before its implementation task, and the implementation task MUST NOT start until the test is red.
+- Tests MUST NEVER be weakened, skipped, deleted, or filtered out to reach green. When a test and the code disagree, `spec.md` decides which is wrong.
+- Every acceptance criterion in `spec.md` MUST have at least one acceptance test that exercises the real entry point.
+- Refactoring happens only on a green suite, and MUST NOT change a test in the same commit as a behavior change.
+- Test strength MUST be verified, not assumed: run mutation testing on changed files where a mutation tool exists, and a deliberate-mutant spot check where it does not.
+- **Documentation-only comments:** Code comments MUST be used strictly for documentation (public API docs, docstrings, generated or contract documentation). Comments MUST NEVER be used to explain hacks, workarounds, or unclear code — fix the underlying code or design instead.
+
+Rationale: fail-closed tooling relies on tests proving that every rule rejects the failure it claims to catch before the rule is trusted.
+
 ## Public Contracts and Compatibility
 
 - The marketplace name `galaxio`, plugin names and skill names are public: users install `<plugin>@galaxio` and invoke `$<skill-name>`, and an install does not follow a rename. Renaming or removing a plugin, a skill or the marketplace MUST come with a CHANGELOG entry that tells users how to reinstall (precedent: `galaxio-gatling` 2.0.0).
@@ -116,4 +123,4 @@ Rationale: plugins run inside users' agents; anything committed here is public a
 - Plans check themselves against the principles in their "Constitution Check". An exception MUST be recorded in the plan's Complexity Tracking with an owner and a removal date.
 - Reviewers and the review critic answer, for each principle, whether a change violates it.
 
-**Version**: 1.0.0 | **Ratified**: 2026-10-20 | **Last Amended**: 2026-10-20
+**Version**: 1.1.0 | **Ratified**: 2026-10-20 | **Last Amended**: 2026-12-06
