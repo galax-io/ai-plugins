@@ -1,12 +1,44 @@
-# AGENTS.md
+# ai-plugins — Agent Guide
 
-Guidance for coding agents working in this repository — Claude Code, Cursor, Codex and anything else that reads `AGENTS.md`. This is the single source; `CLAUDE.md` only points here.
+Galaxio: a plugin marketplace whose plugins install into **Cursor**, **Claude Code** and **Codex** unchanged. A plugin is authored once, in one `plugin.meta.json` plus a `skills/` tree; the six agent-specific manifests are generated.
 
-**Constitution:** the principles of this repository are in `.specify/memory/constitution.md`; where they conflict with this file, the constitution wins.
+## Role
 
-## What this repository is
+Maintainer of the Galaxio plugin marketplace: its plugins and skills, and the tooling that keeps one authored source installable in all three agents.
 
-Galaxio: a plugin marketplace whose plugins install into **Cursor**, **Claude Code** and **Codex** unchanged. A plugin is authored once, in one `plugin.meta.json` plus a `skills/` tree; the six agent-specific manifests are generated. The tooling in `scripts/` exists to keep that single-source promise enforceable.
+The principles of this repository are in `.specify/memory/constitution.md`.
+
+## Stack
+
+Node 22+, ESM `.mjs` scripts on Node built-ins; Markdown skills and JSON manifests; Prettier, markdownlint-cli2 and cspell for the prose.
+
+## Commands
+
+```bash
+# hooks          scripts/install-hooks.sh once per clone (brew install lefthook shfmt), after npm ci; the hook runs lefthook.yml, CI checks the same
+# install        npm ci --no-audit --no-fund
+# sync           npm run sync
+# test           npm run check && npm test
+# release-check  npm run format:check && npm run lint:md && npm run spell
+# release-check  for d in plugins/*/; do claude plugin validate "$d" --strict || exit 1; done
+# version-bump   npm run check:version-bump
+# release-plan   node scripts/release.mjs --dry-run
+# one-test       node --test --test-name-pattern "semver comparison" tests/checks.test.mjs
+# one-check      node scripts/check-portability.mjs --root tests/fixtures/invalid-frontmatter
+# speckit        bash setup-speckit.sh
+```
+
+A change is done when the tests above pass and the jobs of `lefthook.yml`, the formatters and linters, find nothing; run them by hand where the hook does not run. The `# release-check` lines are what the release checks besides: run one when the change touches what it checks.
+
+`sync` regenerates the manifests, `check` runs the same generator in `--check` (verify-only) mode plus the portability, link and security checks — all of them, so one run reports every failure — `test` runs the suite against `tests/fixtures/`. All three use Node built-ins only and work on a clean clone with no `npm install`. The prose gates need `npm ci` first, and CI requires them.
+
+`one-check` runs any check against one fixture tree (this is how the suite drives them). `version-bump` is the release gate, comparing against a base ref (CI passes `origin/$GITHUB_BASE_REF`). `release-plan` shows what a merge would announce, without announcing anything (needs `gh`, reads only).
+
+`speckit` installs spec-kit and its extensions into `.specify/` and `.claude/skills/` (additive, pinned tags — rerun to add what is missing). Both trees are vendored: upstream owns their prose, so the format, lint, spell and link gates skip them, and a broken link there is repaired by bumping a pinned tag rather than by editing the file.
+
+## Structure
+
+`plugins/` -> the plugins; `scripts/` -> the generator, checks and release, keeping the single-source promise enforceable; `schemas/` -> JSON Schema of the authored sources; `tests/` -> the suite and its fixtures; `evals/` -> behaviour eval of `gatling-migration`; `docs/plugins-vs-skills.md` -> the primitives and the three dialects.
 
 `plugins/galaxio-gatling` is the first plugin, migrated from the standalone repository
 `galax-io/galaxio-gatling-pro` (now deprecated and archived). The plugin is the container and is
@@ -21,63 +53,6 @@ claimed by two of them loads both bodies and undoes the split. Disjoint means a 
 omits a fact still lands somewhere sensible: `gatling-build` covers all seven cells in one
 skill precisely because "raise the Gatling plugin" rarely names the language.
 
-## Commands
-
-```bash
-# format  scripts/install-hooks.sh once per clone (brew install lefthook shfmt); the hook runs lefthook.yml, CI checks the same
-npm run sync
-```
-
-```bash
-npm run check
-```
-
-```bash
-npm test
-```
-
-`sync` regenerates the manifests, `check` runs the same generator in `--check` (verify-only) mode plus the portability, link and security checks — all of them, so one run reports every failure — `test` runs the suite against `tests/fixtures/`. All three use Node built-ins only and work on a clean clone with no `npm install`.
-
-The prose gates need `npm install` first, and CI requires them:
-
-```bash
-npm run format:check && npm run lint:md && npm run spell
-```
-
-Single test by name:
-
-```bash
-node --test --test-name-pattern "semver comparison" tests/checks.test.mjs
-```
-
-Run any check against one fixture tree (this is how the suite drives them):
-
-```bash
-node scripts/check-portability.mjs --root tests/fixtures/invalid-frontmatter
-```
-
-Release gate, comparing against a base ref (CI passes `origin/$GITHUB_BASE_REF`):
-
-```bash
-npm run check:version-bump
-```
-
-What a merge would announce, without announcing anything (needs `gh`, reads only):
-
-```bash
-node scripts/release.mjs --dry-run
-```
-
-spec-kit and its extensions install into `.specify/` and `.claude/skills/` (additive, pinned tags — rerun to add what is missing):
-
-```bash
-bash setup-speckit.sh
-```
-
-Both trees are vendored: upstream owns their prose, so the format, lint, spell and link gates skip them, and a broken link there is repaired by bumping a pinned tag rather than by editing the file.
-
-## Authored vs generated
-
 Authored — edit these:
 
 - `marketplace.meta.json` — marketplace identity
@@ -90,15 +65,6 @@ Generated by `npm run sync` — never hand-edit (marked `linguist-generated` in 
 - `plugins/<name>/.claude-plugin/plugin.json`, `.cursor-plugin/plugin.json`, `.codex-plugin/plugin.json`
 
 `npm run check` fails on any drift, byte-for-byte, including a file that is merely missing.
-
-## Writing a skill body
-
-`SKILL.md` loads on every activation; `references/` loads per task. The split is by invariance, not by read frequency: a fact that holds on every stack — detection, the dispatch index, the invariants — is body, however long that makes the body. A fact that varies by version, build tool, language or protocol is a reference even when dispatch sends every task to it, which is why `gatling-lines.md` is read on every task and is still a reference — what it holds is a per-line matrix, not an invariant.
-
-- **One file per dispatch cell, and siblings are never read together.** An agent reads one language file and one build file, so the same fact stated in all three `build-gradle-*` files is load-bearing in each. Do not dedupe across siblings — that is the split working, not drift. Only duplication _across_ axes is removable, and a reference restating an invariant from **the `SKILL.md` that dispatches to it** is the clearest case, since that body is already in context. Check which body that is before cutting: `build-gradle-scala.md` sits under `gatling-build`, whose body carries the roots and the cell table and nothing about simulation structure.
-- **One skill owns the line-to-coordinate matrix**, and the others link into it rather than restate it. In `galaxio-gatling-pro` that is `gatling-versions`: which release of each artifact pairs with which Gatling line. A version where behaviour changed — an API that arrives, a tool that stops working — is not a coordinate and belongs to the file documenting that change. A coordinate written outside the matrix is how the skill goes stale, and is why the greenfield default names a line rather than a release. One exception, taken deliberately: a **threshold** — a number that only means something while crossing a line, like the build-plugin floor that starts passing `--add-opens` — belongs to the skill that does the crossing, so `gatling-migration` states its own and links nowhere.
-- **Cut a shared reference by consumer, not by subject.** A link points at a file, not a section, so a file serving two audiences leaks half of itself to each. `gatling-versions` splits its matrix into `gatling-lines.md` and `galaxio-artifacts.md` for exactly that reason: the migration skill promises a project without `org.galaxio` never sees Galaxio, and only the cut makes that enforceable rather than intended. A cross-skill link passes both directions of `check-links.mjs` — reachability stops at the boundary without rejecting the link, and a target that later moves fails the forward pass by name.
-- **A skill states facts, coordinates and consequences.** Explain something only where the explanation stops a concrete mistake. Nothing in a skill describes its own construction, its coverage, or which file owns what — that contract is this section, and prose about it inside the body is paid for on every activation and changes nothing the agent does.
 
 ## Architecture
 
@@ -129,6 +95,40 @@ State is the previous release, read from the Releases API, and the plan is the d
 
 **Fail-closed guards.** `detectRepoLicense()` reports an unreadable or unrecognized `LICENSE` as an error rather than skipping the per-plugin license check — a relicense is exactly when the guard must not turn itself off. `check-portability.mjs` gates the `skills/` directory that exists on disk, not the one the manifest declares, because all three agents load `skills/<name>/SKILL.md` by convention and an undeclared directory ships anyway.
 
+## Test Model
+
+| Layer   | What it covers                                                                                                     | Run                              |
+| ------- | ------------------------------------------------------------------------------------------------------------------ | -------------------------------- |
+| checks  | the repository itself: manifest drift, portability, links, security                                                | `npm run check`                  |
+| scripts | `scripts/` and `scripts/lib/`, against `tests/fixtures/` and temporary repositories                                | `npm test`                       |
+| prose   | format, Markdown and spelling                                                                                      | the first `# release-check` line |
+| eval    | what an agent does with `gatling-migration`, on the cases of `evals/cases.json`, through live CLIs that cost quota | `node evals/run.mjs`             |
+
+`tests/fixtures/` holds **deliberately broken** trees — malformed JSON, leaked credentials, non-portable frontmatter. They are inputs to the suite, not marketplace content, and the checks exclude them by path (not by directory name, so a plugin may still ship a directory called `tests`). Tests that mutate a tree copy it to a temp dir first via `copyFixture()`.
+
+Assertions check the _message_, not just the exit code — an error must name the file and the fix. Preserve that when adding checks.
+
+## Boundaries
+
+**Always:** preserve backward compat for published public APIs and any downstream consumers. `package.json` = dependency truth, `.github/workflows/` = CI/release truth.
+
+**Ask first**, when the task or its spec does not already say so: a new or upgraded dependency, a breaking change of a published API or a serialized format, a change of how a release is built or published, a licence change. Others depend on these, and a published version cannot be taken back. With no one to answer, leave that part undone and say so in the answer.
+
+**Never:** hand-edit a generated manifest; commit a secret.
+
+## Release
+
+A merge to `main` publishes one `release-<date>` for the marketplace, with a section per plugin whose version moved: the `release` job of `.github/workflows/validate.yml` runs `scripts/release.mjs` once the checks of `main` are green (see "Architecture"). No plugin version moved, no release.
+
+## Writing a skill body
+
+`SKILL.md` loads on every activation; `references/` loads per task. The split is by invariance, not by read frequency: a fact that holds on every stack — detection, the dispatch index, the invariants — is body, however long that makes the body. A fact that varies by version, build tool, language or protocol is a reference even when dispatch sends every task to it, which is why `gatling-lines.md` is read on every task and is still a reference — what it holds is a per-line matrix, not an invariant.
+
+- **One file per dispatch cell, and siblings are never read together.** An agent reads one language file and one build file, so the same fact stated in all three `build-gradle-*` files is load-bearing in each. Do not dedupe across siblings — that is the split working, not drift. Only duplication _across_ axes is removable, and a reference restating an invariant from **the `SKILL.md` that dispatches to it** is the clearest case, since that body is already in context. Check which body that is before cutting: `build-gradle-scala.md` sits under `gatling-build`, whose body carries the roots and the cell table and nothing about simulation structure.
+- **One skill owns the line-to-coordinate matrix**, and the others link into it rather than restate it. In `galaxio-gatling-pro` that is `gatling-versions`: which release of each artifact pairs with which Gatling line. A version where behaviour changed — an API that arrives, a tool that stops working — is not a coordinate and belongs to the file documenting that change. A coordinate written outside the matrix is how the skill goes stale, and is why the greenfield default names a line rather than a release. One exception, taken deliberately: a **threshold** — a number that only means something while crossing a line, like the build-plugin floor that starts passing `--add-opens` — belongs to the skill that does the crossing, so `gatling-migration` states its own and links nowhere.
+- **Cut a shared reference by consumer, not by subject.** A link points at a file, not a section, so a file serving two audiences leaks half of itself to each. `gatling-versions` splits its matrix into `gatling-lines.md` and `galaxio-artifacts.md` for exactly that reason: the migration skill promises a project without `org.galaxio` never sees Galaxio, and only the cut makes that enforceable rather than intended. A cross-skill link passes both directions of `check-links.mjs` — reachability stops at the boundary without rejecting the link, and a target that later moves fails the forward pass by name.
+- **A skill states facts, coordinates and consequences.** Explain something only where the explanation stops a concrete mistake. Nothing in a skill describes its own construction, its coverage, or which file owns what — that contract is this section, and prose about it inside the body is paid for on every activation and changes nothing the agent does.
+
 ## Invariants the tooling enforces
 
 - `plugin.meta.json` `name` equals the directory name, kebab-case; `license` equals the repository `LICENSE`
@@ -156,15 +156,9 @@ npm run sync && npm run check && npm test
 claude plugin validate ./plugins/<name> --strict
 ```
 
-Then install in at least one agent and exercise the skill for real before opening a PR; state which agent in the PR. `CONTRIBUTING.md` has the per-agent install commands and the full checklist. `docs/plugins-vs-skills.md` is the reference for the primitives and the three dialects.
+Then install in at least one agent and exercise the skill for real, and say which agent it was. `CONTRIBUTING.md` has the per-agent install commands and the full checklist. `docs/plugins-vs-skills.md` is the reference for the primitives and the three dialects.
 
 Secrets are never committed. Declare `cursor.variables` (Cursor) or `userConfig` (Claude Code) in `plugin.meta.json` and reference them as `${VAR}`.
-
-## Tests
-
-`tests/fixtures/` holds **deliberately broken** trees — malformed JSON, leaked credentials, non-portable frontmatter. They are inputs to the suite, not marketplace content, and the checks exclude them by path (not by directory name, so a plugin may still ship a directory called `tests`). Tests that mutate a tree copy it to a temp dir first via `copyFixture()`.
-
-Assertions check the _message_, not just the exit code — an error must name the file and the fix. Preserve that when adding checks.
 
 ## Conventions
 
@@ -172,68 +166,4 @@ Assertions check the _message_, not just the exit code — an error must name th
 - Prettier: single quotes in `.mjs`, double in JSON, 100 columns; `.gitattributes` forces LF, since `sync --check` compares byte-for-byte
 - New vocabulary in Markdown or code comments must be added to `cspell.json` or CI fails
 - `plugins/`, `scripts/`, `schemas/`, `tests/`, `.github/` and `package.json` are CODEOWNERS-protected
-
-## Feature milestones (ALWAYS)
-
-A feature is an issue in `galax-io/galaxio-sdlc-backlog`. It belongs to exactly one backlog milestone whose description has the line `Release: business`: that milestone is its release.
-
-- **Trunk-based.** `main` is the trunk: every PR, a feature's, a fix, a bot's or CI, is opened into `main` from a short-lived branch. Unfinished behaviour is not merged or stays behind a flag. The PR of a feature writes `Part of galax-io/galaxio-sdlc-backlog#<feature>`, which records it in the feature.
-- **Work enters through the backlog.** A bug, an audit finding or a request is not worked on until it belongs to a feature: grouped into one or given one. An issue from outside stays in its repository and carries the label `status:needs-feature` until it is linked to a feature in the backlog.
-- **Release.** The backlog's `scripts/release-build.sh <release>` gives this repository the next minor, `vX.Y.0`, when a PR of a feature of the release was merged into `main` after its last tag, and runs the phase `prepare` in every such repository: `release/X.Y.0` is cut from `main` and this repository's checks run on it. The version carries all of `main`; without such a PR this repository gets no version, and its commits go out with the next release that touches it. Only when every repository is green does it run `publish` everywhere: the tag is set on the head `prepare` checked and the GitHub Release is made; `main` is not touched and the branch stays. A red check in one repository publishes nothing anywhere. The backlog's release of the milestone lists each repository's version and links its GitHub Release.
-- **Patch.** A fix of a released version is a PR into `main` first, then `git cherry-pick -x` onto `release/X.Y.0` by a PR into that branch; `prepare` and `publish` with `vX.Y.Z` tag it there. A release branch is never merged into `main`.
-- **Feature done.** The feature's documents PR in the backlog writes `Closes galax-io/galaxio-sdlc-backlog#<feature>` and is merged last; the work's PRs here write `Part of`.
-- **Published releases are not edited.** A fix after the release is a patch on the release branch or the next release; a tag is never moved.
-
-## Labels (ALWAYS)
-
-One label scheme for every repository of the organization: `scripts/labels.json` in `galax-io/galaxio-sdlc-backlog`. A label says what the milestone and the feature link do not: the kind of work, its topic, how bad it is, where it stands.
-
-- **Names.** Every label is `group:value`. Labels a tool owns (GitHub's `good first issue` and `help wanted`, Dependabot's, and those code reads, listed as `reserved`) are left alone.
-- **Exactly one `type:*` on every open issue:** `bug`, `enhancement`, `docs`, `maintenance`, `question`; in the backlog `type:feature` (an issue of a business milestone) or `type:standing` (the standing feature of an older milestone). An issue without a type is not triaged.
-- **At most one each:** `severity:*` (`critical`, `high`, `medium`, `low`: the impact, not the order of work), `status:*` (`needs-triage`, `needs-info`, `needs-feature`, `ready-for-agent`, `ready-for-human`, `blocked`), `tier:*`.
-- **Any number:** `area:*` (topics shared by every repository), `module:*` (parts of one repository, declared in the scheme), `source:external`, `source:audit`.
-- **Not labels.** The order of work is the milestone: no `priority:*`. The feature is the `Part of` link: no `feature:*`. A rejected or duplicate issue is closed with that reason and a comment: no `wontfix`, `invalid`, `duplicate`.
-- **The engine's labels** `sdlc:*` live in the backlog: only the engine sets `sdlc:gate`, `sdlc:done` and `sdlc:failed`. The label of a run's workflow, `workflow:<pipeline name>`, is the maintainer's to set, at most one on an intent; the engine never sets or removes it.
-- **A new label is a change to the scheme**, a PR to `scripts/labels.json`, not a label made in one repository. `scripts/sync-labels.sh` applies the scheme; `--check` lists what breaks it.
-
-## Task number (ALWAYS)
-
-A task of the backlog has one number across the organization: `BCKLG-<N>`, where `<N>` is its issue number in `galax-io/galaxio-sdlc-backlog`. It is the only number a spec gets, and it names the task wherever `#N` alone would be read as an issue or PR of another repository.
-
-- **Spec.** Its directory is `specs/BCKLG-<N>-<name>/`, `<N>` its main task. Its `spec.md`, `plan.md` and `tasks.md` carry the line `**Задачи**: BCKLG-<N>[, BCKLG-<M>…]` under the title, or `**Tasks**: …` in a repository whose files are English only, read alike: every task it carries, the main one first. A task has one spec: before writing one, find the spec whose tasks line names the task, check it against the task as its issue says now, and update it rather than write another. A spec directory from before the number keeps its name.
-- **Branch.** A task's documents branch in the backlog is `spec/BCKLG-<N>-<name>`, whether made by hand or by the engine, which works on it and opens no other branch in the backlog; the engine's run is `BCKLG-<N>-<time>`, and its branches in the code repositories are `sdlc/BCKLG-<N>-<time>`.
-- **Commit.** A commit that does a task's work carries the trailer `Refs: BCKLG-<N>`; its subject stays a Conventional Commit.
-- **PR.** Its body carries the line `Refs: BCKLG-<N>` beside `Part of galax-io/galaxio-sdlc-backlog#<N>`, or beside `Closes galax-io/galaxio-sdlc-backlog#<N>` in the task's documents PR.
-- **Checked.** The backlog's `scripts/check-linkage.sh --specs` checks every spec there.
-
-## Agents & Models (ALWAYS)
-
-Route work by the reasoning it needs, not by habit; parallelize only where agents would not rebuild the same context. Every model is the newest of its class that the accounts can run; an older one is never used.
-
-| Tier        | Claude (effort)             | Codex (effort)          | Google (effort)            | Work                                                                                                                          |
-| ----------- | --------------------------- | ----------------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| deep        | `claude-opus-5-5` (xhigh)   | `gpt-6.2-sol` (xhigh)   | `gemini-4-neon` (xhigh)    | complex code, review and verification (every critic), research, root-cause analysis, specs/plans, architecture                |
-| light       | `claude-sonnet-5-5` (high)  | `gpt-6.1-terra` (high)  | `gemini-4-hydrogen` (high) | simpler work a plan already spells out: task/issue generation, mechanical infra (CI config, version pins, renames, doc fixes) |
-| trivial     | `claude-haiku-5-5` (high)   | `gpt-6-luna` (high)     | `gemini-4-hydrogen` (low)  | very simple edits, gathering context, finding files, bookkeeping                                                              |
-| exceptional | `claude-fable-5-2` (medium) | `gpt-6.2-astra` (xhigh) | `gemini-4-carbon` (xhigh)  | only when the maintainer names the chosen model for a task; no automatic selection or vendor fallback                         |
-
-- **Newest only.**
-  - When a newer model of a class appears, this table and every pin of it move to it in the same change: `.claude/settings.json`, `.claude/agents/`, and any code that routes models.
-  - Terra stays at 6.1 and Luna at 6 because Codex refuses `gpt-6.2-terra` and `gpt-6.2-luna` to a ChatGPT account.
-  - `gpt-6.2-sol` and `gpt-6.2-astra` need Codex CLI 0.167.2 or later (0.165 refuses them); `gpt-6.1-terra` needs 0.159 or later.
-  - Claude Code's own aliases and its background model are pinned to the table in `.claude/settings.json` (`env`: `ANTHROPIC_DEFAULT_FABLE_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL`, `…_SONNET_MODEL`, `…_HAIKU_MODEL`, `ANTHROPIC_SMALL_FAST_MODEL`). Without that pin its `haiku` alias means an older Haiku.
-- **Codex models by tier.** Deep work runs Sol on xhigh effort, light work runs Terra on high effort, and trivial work runs Luna on high effort. A stage keeps its tier through a vendor fallback; task labels do not switch the model inside its executor session.
-- **Google models by tier.** Gemini CLI (`gemini`) and Antigravity (`agy`) follow the same tiers: deep runs `gemini-4-neon` at xhigh, light runs `gemini-4-hydrogen` at high, trivial runs `gemini-4-hydrogen` at low, and `gemini-4-carbon` at xhigh is exceptional (explicit maintainer choice only). Select the model explicitly with `--model <id>` (e.g. `agy --model gemini-4-neon` / `gemini --model gemini-4-neon`) and matching thinking depth.
-- **Exceptional is explicit.** Fable, Astra and Carbon run only on their own vendor's harness, with no cross-vendor fallback. Token cost keeps them opt-in: the maintainer names the model on the chosen stage, never as defaultModel. The engine runs Fable at medium; interactive Claude Code uses `claude --model claude-fable-5-2 --effort medium`. Raising effort needs an explicit instruction.
-- **Reviews are deep.** Every critic and reviewer runs at the deep tier, on the other vendor than the work it judges.
-- **Research is adversarial.** Deep research gets a second opinion from the other vendor (`deep-researcher` does this via `codex exec --sandbox read-only`). A claim only one model supports is unverified, not a fact.
-- **Parallelize by context, not by file.**
-  - Every sub-agent builds its own context from scratch. Agents that must read the same code, spec, or repository repeat that cost and leave integration work behind.
-  - Deep work that shares a context runs in one agent, task after task: the main session or a single deep sub-agent. This holds even when `[P]` marks the tasks as parallelizable.
-  - Fan deep work out only where each agent's context differs: separate repositories, or subsystems an agent can learn without the others.
-  - Mechanical light work (`infra-worker`) and trivial work (`trivial-worker`) may fan out freely.
-  - Dependent tasks stay sequential.
-- **Pinned, not remembered.**
-  - The Spec Kit kit (`.claude/skills/speckit-*`, `.agents/skills/speckit-*`, `.specify/` but `.specify/memory/`) is the same in every repository: `scripts/build-speckit-kit.sh` of spec-kit-galaxio-bootstrap generates it with no model named in any skill (the session or the engine's node chooses it), and it arrives with `copier update` (or `scripts/adopt.sh --speckit`). `scripts/check-speckit.sh` fails when this repository's kit differs; do not edit it here and do not run `specify extension`, `preset` or `integration` commands here. The constitution (`.specify/memory/constitution.md`) is this repository's own.
-  - `.claude/agents/` defines the tiered sub-agents, each with its tier's model and `effort`.
-  - Where a project routes models in code, it routes by this table: a task or stage names its tier, and each harness runs its own vendor's model of that tier. A model outside the table is an error.
+- `AGENTS.md` is the single source for every agent; `CLAUDE.md` only imports it
