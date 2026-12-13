@@ -1,4 +1,5 @@
-# Formats what a commit stages and stages it again. CI runs the same formatters as checks.
+# Formats what a commit stages and stages it again, and lints and spell-checks it. CI runs the same tools
+# as checks. The Node tools need `npm ci` first.
 # Run by .githooks/pre-commit; enable it with scripts/install-hooks.sh.
 pre-commit:
   # generated elsewhere and kept byte for byte
@@ -11,3 +12,13 @@ pre-commit:
       glob: "*.sh"
       run: shfmt -i 2 -ci -w {staged_files}
       stage_fixed: true
+    - name: prettier
+      glob: "*.{json,jsonc,md}"
+      run: npx --no-install prettier --write {staged_files}
+      stage_fixed: true
+    - name: markdown
+      glob: "*.md"
+      run: npx --no-install markdownlint-cli2 --no-globs {staged_files}
+    - name: spelling
+      glob: "*.{md,json,mjs}"
+      run: npx --no-install cspell --no-progress --no-must-find-files {staged_files}
