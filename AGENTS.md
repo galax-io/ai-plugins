@@ -120,6 +120,15 @@ Assertions check the _message_, not just the exit code — an error must name th
 
 A merge to `main` publishes one `release-<date>` for the marketplace, with a section per plugin whose version moved: the `release` job of `.github/workflows/validate.yml` runs `scripts/release.mjs` once the checks of `main` are green (see "Architecture"). No plugin version moved, no release.
 
+That release is the marketplace's. The repository itself is released by version besides it, as every repository of the
+organization is. The maintainer releases from `galax-io/galaxio-sdlc-backlog` (BCKLG-1297): `scripts/release-build.sh <milestone>` for the
+release of a business milestone, the next minor `vX.Y.0`, or `scripts/release.sh ai-plugins [vX.Y.Z]` for this repository alone;
+a patch is tagged on `release/X.Y.0` after a cherry-pick. Both require the checks of CI green on the commit they tag and
+then push the tag. The pushed `vX.Y.Z` tag starts `release.yml`: it refuses a tag that is not on `main` or `release/X.Y.0`
+and makes the GitHub Release with git-cliff's notes. A tag starts the `release.yml` of the commit it names, so a
+`release/X.Y.0` cut before this workflow had its tag trigger gets `release.yml` and `cliff.toml` cherry-picked first. A
+publication that did not finish is started again by hand: `release.yml` with the existing tag.
+
 ## Writing a skill body
 
 `SKILL.md` loads on every activation; `references/` loads per task. The split is by invariance, not by read frequency: a fact that holds on every stack — detection, the dispatch index, the invariants — is body, however long that makes the body. A fact that varies by version, build tool, language or protocol is a reference even when dispatch sends every task to it, which is why `gatling-lines.md` is read on every task and is still a reference — what it holds is a per-line matrix, not an invariant.
