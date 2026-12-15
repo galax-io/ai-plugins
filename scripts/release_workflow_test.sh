@@ -25,7 +25,13 @@ contains() { [ -f "$1" ] && grep -Eq -- "$2" "$1"; }
 lacks() { [ -f "$1" ] && ! grep -Eq -- "$2" "$1"; }
 
 check 'the release workflow exists' test -f "$RELEASE"
-check 'a pushed version tag starts it' contains "$RELEASE" "^    tags: \\['v\\[0-9\\]\\*\\.\\[0-9\\]\\*\\.\\[0-9\\]\\*'\\]$"
+check 'a pushed version tag starts it' contains "$RELEASE" "^      - 'v\\[0-9\\]\\*\\.\\[0-9\\]\\*\\.\\[0-9\\]\\*'$"
+check 'a pushed tag of a plugin starts it too' contains "$RELEASE" "^      - '\\*/v\\[0-9\\]\\*\\.\\[0-9\\]\\*\\.\\[0-9\\]\\*'$"
+TAGGING="$ROOT/.github/workflows/tag-versions.yml"
+check 'the tag workflow starts on a change of a plugin version on main' contains "$TAGGING" "^    paths: \\['plugins/\\*/plugin\\.meta\\.json'\\]$"
+check 'a waiting tagging run is not dropped by a newer one' contains "$TAGGING" '^  queue: max$'
+check 'the tags are pushed with the token of the release app' contains "$TAGGING" 'uses: actions/create-github-app-token@[0-9a-f]{40} '
+check 'it runs the tagging script' contains "$TAGGING" 'scripts/tag-versions\.sh" "\$BEFORE" "\$SHA" --push'
 check 'it can be started by hand for an existing tag' contains "$RELEASE" '^  workflow_dispatch:'
 check 'the tag comes from the input or from the pushed ref' contains "$RELEASE" 'inputs\.tag \|\| github\.ref_name'
 check 'no other workflow calls it' lacks "$RELEASE" '^  workflow_call:'
@@ -33,7 +39,6 @@ check 'one publication per tag, so a waiting tag is not replaced by a newer one'
 check 'the default token only reads' contains "$RELEASE" '^  contents: read$'
 check 'the job that makes the release may write it' contains "$RELEASE" '^      contents: write$'
 check 'it asks for no other permission' lacks "$RELEASE" '^[[:space:]]+(issues|pull-requests|packages|id-token|actions):'
-check 'the name of the tag is checked before a ref of it is fetched' contains "$RELEASE" '\^v\[0-9\]\+\\\.\[0-9\]\+\\\.\[0-9\]\+\$'
 check 'the release branch is compared as text, not as a pattern' contains "$RELEASE" 'grep -qxF "\$release_branch"'
 check 'git-cliff is pinned and checksum-verified' contains "$RELEASE" 'GIT_CLIFF_SHA512'
 check 'the notes are those of the tag, from the release before it on its own line' contains "$RELEASE" 'git-cliff --offline --config cliff\.toml --tag "\$TAG" --strip header'
@@ -75,6 +80,12 @@ git init -q -b main "$tmp/work"
   echo s >s && git add -A && git commit -q -m 'fix: off the branches' && git tag v0.1.2
   git push -q origin refs/tags/v0.1.2
   git checkout -q main
+  mkdir -p plugins/demo && printf '{ "name": "demo", "version": "1.0.0" }\n' >plugins/demo/plugin.meta.json
+  git add -A && git commit -q -m 'feat: the demo plugin' && git tag demo/v1.0.0
+  echo o >o && git add -A && git commit -q -m 'feat: outside the plugin'
+  printf '{ "name": "demo", "version": "1.1.0" }\n' >plugins/demo/plugin.meta.json
+  echo n >plugins/demo/n && git add -A && git commit -q -m 'feat: the demo plugin grows' && git tag demo/v1.1.0 && git tag demo/v1.2.0
+  git push -q origin main --tags
 )
 run_step() { # <script> <tag> -> its status; the output of the step is in $tmp/out
   : >"$tmp/out"
@@ -93,6 +104,14 @@ run_name 'v1.2' && rc=0 || rc=$?
 check 'a tag that is not vX.Y.Z is refused by its name' test "$rc" -ne 0
 run_name v0.2.0 && rc=0 || rc=$?
 check 'a tag shaped like vX.Y.Z passes the name check' test "$rc" -eq 0
+run_name demo/v1.1.0 && rc=0 || rc=$?
+check 'a tag of a plugin passes the name check' test "$rc" -eq 0
+run_name '../x/v1.1.0' && rc=0 || rc=$?
+check 'a plugin name that is not one is refused' test "$rc" -ne 0
+placed demo/v1.1.0 && rc=0 || rc=$?
+check 'a tag of a plugin is made and is never the latest release' out_has "$rc" 'latest=false'
+placed demo/v1.2.0 && rc=0 || rc=$?
+check 'a tag of a plugin that is not the version of its manifest is refused' test "$rc" -ne 0
 if command -v git-cliff >/dev/null 2>&1; then
   notes_of() { # <tag> -> its status; the notes are in $tmp/tmp/notes.md
     rm -f "$tmp/tmp/notes.md"
@@ -112,6 +131,10 @@ if command -v git-cliff >/dev/null 2>&1; then
   check 'the notes of the first version name it' notes_say "$rc" '^# .* 0\.1\.0$'
   notes_of v0.2.0 && rc=0 || rc=$?
   check 'a tag run again, with newer tags in the repository, gets its own notes, not theirs' notes_not "$rc" 'patch of the old line'
+  notes_of demo/v1.1.0 && rc=0 || rc=$?
+  check 'the notes of a plugin are those of its directory' notes_say "$rc" 'the demo plugin grows'
+  check 'a commit outside the plugin is not in its notes' notes_not "$rc" 'outside the plugin'
+  check 'the link of a plugin starts at its release before' notes_say "$rc" 'compare/demo/v1.0.0\.\.\.demo/v1.1.0'
 else
   printf '  SKIP the notes of the release (git-cliff is not installed)\n'
 fi

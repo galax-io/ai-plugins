@@ -121,13 +121,18 @@ Assertions check the _message_, not just the exit code — an error must name th
 A merge to `main` publishes one `release-<date>` for the marketplace, with a section per plugin whose version moved: the `release` job of `.github/workflows/validate.yml` runs `scripts/release.mjs` once the checks of `main` are green (see "Architecture"). No plugin version moved, no release.
 
 That release is the marketplace's. The repository itself is released by version besides it, as every repository of the
-organization is. The maintainer releases from `galax-io/galaxio-sdlc-backlog` (BCKLG-1297): `scripts/release-build.sh <milestone>` for the
-release of a business milestone, the next minor `vX.Y.0`, or `scripts/release.sh ai-plugins [vX.Y.Z]` for this repository alone;
-a patch is tagged on `release/X.Y.0` after a cherry-pick. Both require the checks of CI green on the commit they tag and
+organization is. The maintainer releases it from `galax-io/galaxio-sdlc-backlog` (BCKLG-1297) with
+`scripts/release.sh ai-plugins [vX.Y.Z]`; a patch is tagged on `release/X.Y.0` after a cherry-pick. Both require the checks of CI green on the commit they tag and
 then push the tag. The pushed `vX.Y.Z` tag starts `release.yml`: it refuses a tag that is not on `main` or `release/X.Y.0`
 and makes the GitHub Release with git-cliff's notes. A tag starts the `release.yml` of the commit it names, so a
 `release/X.Y.0` cut before this workflow had its tag trigger gets `release.yml` and `cliff.toml` cherry-picked first. A
 publication that did not finish is started again by hand: `release.yml` with the existing tag.
+
+A plugin is released by its own tag: when a change of `version` in `plugins/<plugin>/plugin.meta.json` reaches `main`,
+`.github/workflows/tag-versions.yml` runs `scripts/tag-versions.sh` and pushes `<plugin>/vX.Y.Z` with the token of the
+release app (a tag pushed with the default token starts no workflow). `release.yml` publishes it with the notes of the
+plugin's directory, never as the latest release. A release build of a milestone (`scripts/release-build.sh`) does not
+tag this repository, since it has `tag-versions.yml`; it records the tags of the plugins.
 
 ## Writing a skill body
 
