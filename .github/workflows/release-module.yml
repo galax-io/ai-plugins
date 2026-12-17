@@ -1,0 +1,119 @@
+name: release-module
+
+# Publishes a version of one plugin (BCKLG-1297): its GitHub Release, with git-cliff's notes of the plugin's own
+# directory since its previous tag. A pushed `<plugin>/vX.Y.Z` tag starts it; the tag is pushed by tag-versions.yml
+# after a change of `plugins/<plugin>/plugin.meta.json` reaches main. The tag of a plugin does not move the version of
+# the repository: that is `vX.Y.Z` and release.yml. The maintainer starts this by hand for a tag whose publication did
+# not finish: a second run edits the release the first made.
+on:
+  push:
+    tags: ['*/v[0-9]*.[0-9]*.[0-9]*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing <plugin>/vX.Y.Z tag to publish"
+        type: string
+        required: true
+
+# One publication per tag: the tags of one merge arrive together and none may wait behind another until it is dropped.
+concurrency:
+  group: release-module-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: release
+    # On the organisation's own runners where the repository sets CI_RUNNER (a private one), else a GitHub-hosted VM (a
+    # public one sets none).
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      # git-cliff asks the API for the pull request and the login of each commit
+      pull-requests: read
+    steps:
+      # Checked before any ref of it is fetched: a dispatch input may hold anything.
+      - name: Validate the tag name
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          [[ "$TAG" =~ ^[a-z0-9][a-z0-9-]*/v[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+            || { echo "::error::the tag is not shaped like <plugin>/vX.Y.Z"; exit 1; }
+
+      - name: Checkout the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate the tag placement and the version of the plugin
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          module="${TAG%%/*}"
+          version="${TAG#*/v}"
+          [ -f "plugins/$module/plugin.meta.json" ] || { echo "::error::refusing $TAG: there is no plugin $module"; exit 1; }
+          manifest_version="$(node -p "require('./plugins/$module/plugin.meta.json').version")"
+          [ "$manifest_version" = "$version" ] \
+            || { echo "::error::refusing $TAG: plugins/$module/plugin.meta.json says $manifest_version"; exit 1; }
+          sha="$(git rev-parse "refs/tags/$TAG^{commit}")"
+          release_branch="origin/release/$module/${version%.*}"
+          branches="$(git branch -r --contains "$sha" | sed 's/^[ *]*//' | grep -v '^origin/HEAD' || true)"
+          printf 'the tagged commit is contained in:\n%s\n' "$branches"
+          if ! grep -qxF 'origin/main' <<<"$branches" && ! grep -qxF "$release_branch" <<<"$branches"; then
+            echo "::error::refusing $TAG: the tag must be on main or $release_branch"
+            exit 1
+          fi
+
+      # The notes of the release are git-cliff's, from cliff.toml of the tag.
+      - name: Install git-cliff (pinned, checksum-verified)
+        env:
+          GIT_CLIFF_VERSION: "2.14.2"
+          GIT_CLIFF_SHA512: "26d1f7c8ea2400f2ccb0b2e7f321635f600b583bf4cd1f7afaa5e8c24068ad1088a2504e0a4d9f4333d4bb20a80329327d9462634343ee3af91e1a7fbdc6f18a"
+        run: |
+          set -euo pipefail
+          asset="git-cliff-${GIT_CLIFF_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "https://github.com/orhun/git-cliff/releases/download/v${GIT_CLIFF_VERSION}/${asset}"
+          echo "${GIT_CLIFF_SHA512}  ${asset}" | sha512sum -c -
+          tar -xzf "${asset}"
+          mkdir -p "$RUNNER_TEMP/bin"
+          install -m 0755 "git-cliff-${GIT_CLIFF_VERSION}/git-cliff" "$RUNNER_TEMP/bin/git-cliff"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Generate the release notes
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+          # cliff.toml asks the API for the login and the pull request of each commit and for the first-time
+          # contributors; a call that fails fails the release, which is started again by hand.
+          GITHUB_TOKEN: ${{ github.token }}
+        # The notes are those of the plugin's directory since the tag of the same plugin before this one (a patch of an
+        # older line has the older tag before it).
+        run: |
+          set -euo pipefail
+          module="${TAG%%/*}"
+          prev="$(git describe --tags --abbrev=0 --match "$module/v[0-9]*.[0-9]*.[0-9]*" --exclude '*-*' "$TAG^" 2>/dev/null || true)"
+          range=()
+          [ -z "$prev" ] || range=("$prev..$TAG")
+          git-cliff --config cliff.toml --tag "$TAG" --tag-pattern "^$module/v[0-9]" --include-path "plugins/$module/**" --strip header -o "$RUNNER_TEMP/notes.md" ${range[@]+"${range[@]}"}
+          [ -s "$RUNNER_TEMP/notes.md" ] || { echo "::error::git-cliff wrote no notes for $TAG"; exit 1; }
+          [ -z "$prev" ] || printf '\n[Full diff %s…%s](https://github.com/%s/compare/%s...%s)\n' "$prev" "$TAG" "$GITHUB_REPOSITORY" "$prev" "$TAG" >> "$RUNNER_TEMP/notes.md"
+
+      # A plugin release is never the latest one: that is the release of the repository (release.yml).
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" --latest=false
+          else
+            gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" --latest=false
+          fi

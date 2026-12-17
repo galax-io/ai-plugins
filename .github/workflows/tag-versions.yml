@@ -1,0 +1,48 @@
+name: tag-versions
+
+# A version of a plugin that reaches main is tagged (BCKLG-1297): `<plugin>/vX.Y.Z` for the version in
+# `plugins/<plugin>/plugin.meta.json`. Merging the change that bumps the version is the approval. The tag is pushed
+# with the token of the release app, not the default one: a tag pushed with the default token starts no workflow,
+# so release-module.yml would never run. A plugin tag does not move the version of the repository (`vX.Y.Z`).
+on:
+  push:
+    branches: [main]
+    paths: ['plugins/*/plugin.meta.json']
+
+# Each run tags the versions of its own change, so none may be dropped. A group of its own per commit keeps GitHub from
+# cancelling a waiting run for a newer one (it keeps one pending run per group); the runs of two merges tag different
+# versions, and a tag that exists is skipped.
+concurrency:
+  group: tag-versions-${{ github.sha }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  tag:
+    name: tag the versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Token of the release app
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+
+      - name: Checkout the pushed commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token }}
+
+      - name: Tag what the change released
+        env:
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+        run: node "$GITHUB_WORKSPACE/scripts/tag-versions.mjs" "$BEFORE" "$SHA" --push
