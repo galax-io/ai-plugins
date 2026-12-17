@@ -51,12 +51,9 @@ run(() => {
     if (previous && compareSemver(current, previous) <= 0) {
       reporter.error(metaPath, `version ${current} must be greater than ${previous} on ${base}`);
     }
-    // The entry for the new version is what the release job publishes as the
-    // release body, so this gate proves the release exists before the merge that
-    // would try to cut it. Checking the section rather than "was CHANGELOG.md
-    // touched" is what makes that guarantee: a touched file with the heading
-    // still naming the old version passes the weaker check and then fails on main,
-    // after the change is already public.
+    // The entry for the new version is what the users of the plugin read, so this gate proves it exists before the
+    // merge. Checking the section rather than "was CHANGELOG.md touched" is what makes that guarantee: a touched file
+    // with the heading still naming the old version passes the weaker check and ships a version without its entry.
     const changelog = `plugins/${name}/CHANGELOG.md`;
     const entry = readFile(root, 'HEAD', changelog);
     if (!entry) {
@@ -67,7 +64,7 @@ run(() => {
     } else if (!changelogSection(entry, current)) {
       reporter.error(
         changelog,
-        `no "## [${current}]" section; the release for ${current} publishes that section as its notes`,
+        `no "## [${current}]" section; the entry for ${current} is what the users of the plugin read`,
       );
     } else if (!changed.includes(changelog)) {
       reporter.error(changelog, `not touched, yet ${metaPath} moved to ${current}`);

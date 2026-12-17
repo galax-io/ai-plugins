@@ -1,5 +1,6 @@
 # Release notes of one shape for every repository of the organization (BCKLG-1297).
 # The only per-repository parts: the repository URLs in link_parsers and in the template, and the name in the title.
+# A tag `<plugin>/vX.Y.Z` is the release of one plugin: git-cliff is run with --tag-pattern and --include-path then.
 [changelog]
 header = ""
 body = """
@@ -19,7 +20,11 @@ body = """
 {%- if who not in people -%}{%- set_global people = people | concat(with=who) -%}{%- endif -%}
 {%- endif -%}
 {%- endfor -%}
+{% if version is containing("/") -%}
+# {{ version | split(pat="/") | first }} {{ version | split(pat="/") | last | trim_start_matches(pat="v") }}
+{%- else -%}
 # ai-plugins {{ version | trim_start_matches(pat="v") }}
+{%- endif %}
 
 **Released {{ timestamp | date(format="%Y-%m-%d") }}** · {{ commits | length }} changes · {{ tasks | length }} tasks · {{ people | length }} contributors
 {% set breaking = commits | filter(attribute="breaking", value=true) %}
@@ -70,5 +75,6 @@ commit_parsers = [
   { message = "^(test|ci|build|chore|style|revert)", group = "<!-- 07 -->Maintenance" },
 ]
 filter_commits = true
+# anchored: a plugin tag `galaxio-gatling/v2.4.0` holds `v2.4.0` too and is not a version of the repository
 tag_pattern = "^v[0-9].*"
 sort_commits = "newest"
