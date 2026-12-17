@@ -1,14 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -93,7 +85,11 @@ function fixture() {
   git(dir, 'init', '-q', '--bare', '-b', 'main', origin);
   git(dir, 'init', '-q', '-b', 'main', work);
   git(work, 'remote', 'add', 'origin', origin);
-  cpSync(path.join(ROOT, 'cliff.toml'), path.join(work, 'cliff.toml'));
+  // The last section of cliff.toml, [remote.github], asks the API: the fixtures have no network, so it is cut out.
+  writeFileSync(
+    path.join(work, 'cliff.toml'),
+    readFileSync(path.join(ROOT, 'cliff.toml'), 'utf8').replace(/^\[remote\.github\][\s\S]*$/m, ''),
+  );
   writePlugin(work, 'alpha', '1.0.0');
   writePlugin(work, 'beta', '2.0.0');
   git(work, 'add', '.');
@@ -168,11 +164,22 @@ test('a pushed <plugin>/vX.Y.Z tag starts it, and it can be started by hand', ()
   assert.match(text, /inputs\.tag \|\| github\.ref_name/);
 });
 
-test('the default token only reads, the release job alone may write, and no pull request step runs here', () => {
+test('the default token only reads, the release job alone may write and read pull requests, and no pull request step runs here', () => {
   const text = workflow();
   assert.match(text, /^permissions:\n {2}contents: read$/m);
   assert.match(text, /^ {6}contents: write$/m);
-  assert.doesNotMatch(text, /^\s+(issues|pull-requests|packages|id-token|actions):/m);
+  assert.match(
+    text,
+    /^ {6}pull-requests: read$/m,
+    'git-cliff asks the API for the pull request of each change',
+  );
+  assert.doesNotMatch(text, /^\s+(issues|packages|id-token|actions|checks|deployments):/m);
+  assert.match(
+    text,
+    /GITHUB_TOKEN: \$\{\{ github\.token \}\}/,
+    'git-cliff gets the token of the run',
+  );
+  assert.doesNotMatch(text, /git-cliff .*--offline/);
   assert.doesNotMatch(text, /pull_request/);
   assert.doesNotMatch(
     text,
@@ -256,6 +263,11 @@ test(
     const notes = readFileSync(path.join(result.temp, 'notes.md'), 'utf8');
     assert.match(notes, /^# alpha 1\.1\.0$/m, 'the notes name the plugin and its version');
     assert.match(notes, /a fix inside alpha/i);
+    assert.doesNotMatch(
+      notes,
+      /BCKLG|galaxio-sdlc-backlog/,
+      'the notes name no task of the backlog',
+    );
     assert.doesNotMatch(notes, /a fix inside beta/i, 'a change of another plugin is not in them');
     assert.match(
       notes,

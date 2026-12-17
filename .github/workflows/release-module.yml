@@ -32,6 +32,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      # git-cliff asks the API for the pull request and the login of each commit
+      pull-requests: read
     steps:
       # Checked before any ref of it is fetched: a dispatch input may hold anything.
       - name: Validate the tag name
@@ -87,16 +89,18 @@ jobs:
       - name: Generate the release notes
         env:
           TAG: ${{ inputs.tag || github.ref_name }}
+          # cliff.toml asks the API for the login and the pull request of each commit and for the first-time
+          # contributors; a call that fails fails the release, which is started again by hand.
+          GITHUB_TOKEN: ${{ github.token }}
         # The notes are those of the plugin's directory since the tag of the same plugin before this one (a patch of an
-        # older line has the older tag before it). --offline: the history is enough, and a call of the GitHub API
-        # would need a token and could fail the release.
+        # older line has the older tag before it).
         run: |
           set -euo pipefail
           module="${TAG%%/*}"
           prev="$(git describe --tags --abbrev=0 --match "$module/v[0-9]*.[0-9]*.[0-9]*" --exclude '*-*' "$TAG^" 2>/dev/null || true)"
           range=()
           [ -z "$prev" ] || range=("$prev..$TAG")
-          git-cliff --offline --config cliff.toml --tag "$TAG" --tag-pattern "^$module/v[0-9]" --include-path "plugins/$module/**" --strip header -o "$RUNNER_TEMP/notes.md" ${range[@]+"${range[@]}"}
+          git-cliff --config cliff.toml --tag "$TAG" --tag-pattern "^$module/v[0-9]" --include-path "plugins/$module/**" --strip header -o "$RUNNER_TEMP/notes.md" ${range[@]+"${range[@]}"}
           [ -s "$RUNNER_TEMP/notes.md" ] || { echo "::error::git-cliff wrote no notes for $TAG"; exit 1; }
           [ -z "$prev" ] || printf '\n[Full diff %s…%s](https://github.com/%s/compare/%s...%s)\n' "$prev" "$TAG" "$GITHUB_REPOSITORY" "$prev" "$TAG" >> "$RUNNER_TEMP/notes.md"
 
