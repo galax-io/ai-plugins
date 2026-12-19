@@ -8,7 +8,7 @@ updates:
       time: "03:00"
       timezone: Etc/UTC
     commit-message:
-      prefix: ci
+      prefix: "ci(deps)"
   - package-ecosystem: npm
     directory: /
     schedule:
@@ -17,4 +17,4 @@ updates:
       time: "03:20"
       timezone: Etc/UTC
     commit-message:
-      prefix: chore
+      prefix: "chore(deps)"
