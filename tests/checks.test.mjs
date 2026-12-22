@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
@@ -70,6 +71,74 @@ function checkConfig(config) {
 /** The message for a literal held by `name`: `"key"`, or `"key"[index]` for an array element. */
 const literalValue = (name) =>
   `${name} holds a literal value — use a \${VAR} placeholder and let the user supply it`;
+
+/**
+ * Runs check-security on a throwaway tree. `entries` maps a path below its root to the content of a
+ * file or, as `{ link }`, to the target of a symbolic link. With `git` the tree is a work copy, and
+ * the `tracked` paths are added to its index even when ignored. `problems` is every reported line;
+ * the exit code and the summary are asserted to agree with it, and no part of `LITERAL` to be
+ * printed.
+ */
+function checkTree(entries, { git = false, tracked = [] } = {}) {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'gpk-'));
+  test.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const [rel, content] of Object.entries(entries)) {
+    const file = path.join(root, rel);
+    mkdirSync(path.dirname(file), { recursive: true });
+    if (typeof content === 'string') writeFileSync(file, content);
+    else symlinkSync(content.link, file);
+  }
+  if (git) {
+    const inRoot = (...args) => execFileSync('git', args, { cwd: root });
+    inRoot('init', '-q');
+    inRoot('config', 'core.quotePath', 'true');
+    inRoot('config', 'core.excludesFile', '/dev/null');
+    if (tracked.length > 0) inRoot('add', '-f', '--', ...tracked);
+  }
+
+  const { code, output } = runScript('check-security.mjs', root);
+  assert.doesNotMatch(output, /synthetic/);
+  const problems = output
+    .split('\n')
+    .filter((line) => line.startsWith('  '))
+    .map((line) => line.slice(2));
+  if (problems.length > 0) {
+    assert.equal(code, 1, output);
+    assert.ok(output.includes(`check-security: ${problems.length} problem(s)`), output);
+  } else {
+    assert.equal(code, 0, output);
+    assert.match(output, /check-security: ok/);
+  }
+  return { code, output, problems };
+}
+
+/** A server config whose `env` holds `value` under `API_KEY`. */
+const serverConfig = (value) =>
+  JSON.stringify({ mcpServers: { demo: { command: 'npx', env: { API_KEY: value } } } });
+const LITERAL = 'synthetic-literal';
+/** A `plugin.meta.json` declaring `components`. */
+const declaring = (components) => JSON.stringify({ components });
+/** A config that does not parse, holding no literal: the parse error quotes the text it rejects. */
+const NOT_JSON = '// servers\n{}\n';
+/** The report line of the literal under `API_KEY` in `file`. */
+const literalIn = (file) => `${file}: ${literalValue('"API_KEY"')}`;
+const COMPONENT_KEYS = ['mcpServers', 'hooks'];
+/** The report line about the path `value` that `plugins/demo` declares under `components.<key>`. */
+const aboutPath = (key, value, problem) =>
+  `plugins/demo/plugin.meta.json: components.${key} "${value}" ${problem}`;
+const escapes = (key, value) =>
+  aboutPath(key, value, 'escapes the plugin directory — point it at a file inside the plugin');
+const missing = (key, value) =>
+  aboutPath(key, value, `points at missing file — create it or set components.${key} to null`);
+const directory = (key, value) =>
+  aboutPath(key, value, 'is a directory — point it at the config file itself');
+const notChecked = (key, value) =>
+  aboutPath(
+    key,
+    value,
+    'is not checked: the file is in node_modules, ignored by git or outside the plugin — ' +
+      'declare a file of the plugin that git does not ignore',
+  );
 
 test('valid fixture passes every check', () => {
   for (const script of [
@@ -403,6 +472,429 @@ test('literal values under secret keys of a committed config are rejected and no
   assert.ok(output.includes(report('"password"')), output);
   assert.ok(output.includes(report('"apiKey"[0]')), output);
   assert.doesNotMatch(output, /12345678|synthetic-array-literal/);
+});
+
+test('an ignored file with a config name that no plugin declares is not reported', () => {
+  const { problems } = checkTree(
+    {
+      '.gitignore': 'plugins/demo/.mcp.json\n',
+      'plugins/demo/.mcp.json': serverConfig(LITERAL),
+    },
+    { git: true },
+  );
+  assert.deepEqual(problems, []);
+});
+
+test('a literal in a config declared as mcpServers under its own name is reported', () => {
+  const { problems } = checkTree({
+    'plugins/demo/plugin.meta.json': declaring({ mcpServers: './config/server.json' }),
+    'plugins/demo/config/server.json': serverConfig(LITERAL),
+  });
+  assert.deepEqual(problems, [literalIn('plugins/demo/config/server.json')]);
+});
+
+test('a literal in a config declared as hooks under its own name is reported', () => {
+  const { problems } = checkTree({
+    'plugins/demo/plugin.meta.json': declaring({ hooks: './config/on-start.json' }),
+    'plugins/demo/config/on-start.json': serverConfig(LITERAL),
+  });
+  assert.deepEqual(problems, [literalIn('plugins/demo/config/on-start.json')]);
+});
+
+test('a declared config that holds only placeholders passes', () => {
+  for (const key of COMPONENT_KEYS) {
+    const { problems } = checkTree({
+      'plugins/demo/plugin.meta.json': declaring({ [key]: './config/server.json' }),
+      'plugins/demo/config/server.json': serverConfig('${API_KEY}'),
+    });
+    assert.deepEqual(problems, [], key);
+  }
+});
+
+test('a file that is neither declared nor named like a config is not searched for secrets', () => {
+  const { problems } = checkTree({
+    'plugins/demo/plugin.meta.json': declaring({ mcpServers: './config/server.json' }),
+    'plugins/demo/config/server.json': serverConfig('${API_KEY}'),
+    'plugins/demo/config/other.json': serverConfig(LITERAL),
+  });
+  assert.deepEqual(problems, []);
+});
+
+test('hooks.json, .mcp.json and mcp.json are searched whether or not anything declares them', () => {
+  const entries = { 'plugins/demo/plugin.meta.json': declaring({}) };
+  const expected = [];
+  for (const plugin of ['bare', 'demo']) {
+    for (const name of ['.mcp.json', 'hooks.json', 'mcp.json']) {
+      entries[`plugins/${plugin}/${name}`] = serverConfig(LITERAL);
+      expected.push(literalIn(`plugins/${plugin}/${name}`));
+    }
+  }
+  assert.deepEqual(checkTree(entries).problems, expected);
+});
+
+test('a declared path written without ./ is checked like any other', () => {
+  const { problems } = checkTree({
+    'plugins/demo/plugin.meta.json': declaring({ hooks: 'config/server.json' }),
+    'plugins/demo/config/server.json': serverConfig(LITERAL),
+  });
+  assert.deepEqual(problems, [literalIn('plugins/demo/config/server.json')]);
+});
+
+test('each plugin declares paths from its own directory', () => {
+  const entries = {};
+  for (const plugin of ['demo', 'other']) {
+    const meta = declaring({ mcpServers: './config/server.json' });
+    entries[`plugins/${plugin}/plugin.meta.json`] = meta;
+    entries[`plugins/${plugin}/config/server.json`] = serverConfig(LITERAL);
+  }
+  assert.deepEqual(checkTree(entries).problems, [
+    literalIn('plugins/demo/config/server.json'),
+    literalIn('plugins/other/config/server.json'),
+  ]);
+});
+
+test('the committed declared-config fixture is rejected without printing the value', () => {
+  const { code, output } = runScript('check-security.mjs', fixture('declared-config'));
+  assert.equal(code, 1, output);
+  assert.match(output, /check-security: 1 problem\(s\)/);
+  const report = literalIn('plugins/leaky-plugin/config/server.json');
+  assert.ok(output.includes(`  ${report}\n`), output);
+  assert.ok(!output.includes(LITERAL), output);
+});
+
+test('a declared config is searched whatever its extension', () => {
+  const refusedType =
+    'plugins/demo/config/server: file "server" is not allowed inside plugins/ — ' +
+    'ship source, not binaries';
+  for (const key of COMPONENT_KEYS) {
+    for (const [name, earlier] of [
+      ['server.yaml', []],
+      ['server.svg', []],
+      ['server', [refusedType]],
+    ]) {
+      const { problems } = checkTree({
+        'plugins/demo/plugin.meta.json': declaring({ [key]: `./config/${name}` }),
+        [`plugins/demo/config/${name}`]: serverConfig(LITERAL),
+      });
+      const expected = [...earlier, literalIn(`plugins/demo/config/${name}`)];
+      assert.deepEqual(problems, expected, `${key} ${name}`);
+    }
+  }
+});
+
+test('a declared config that is not plain JSON is reported as not valid JSON', () => {
+  for (const key of COMPONENT_KEYS) {
+    const { output, problems } = checkTree({
+      'plugins/demo/plugin.meta.json': declaring({ [key]: './config/server.jsonc' }),
+      'plugins/demo/config/server.jsonc': NOT_JSON,
+    });
+    assert.equal(problems.length, 1, `${key}: ${output}`);
+    assert.ok(problems[0].startsWith('plugins/demo/config/server.jsonc: not valid JSON: '), output);
+  }
+});
+
+test('a declared directory is reported, it must point at a file', () => {
+  for (const key of COMPONENT_KEYS) {
+    const { problems } = checkTree({
+      'plugins/demo/plugin.meta.json': declaring({ [key]: './hooks/' }),
+      'plugins/demo/hooks/on-start.json': serverConfig(LITERAL),
+    });
+    assert.deepEqual(problems, [directory(key, './hooks/')]);
+  }
+});
+
+test('a declared file in node_modules is reported as not checked', () => {
+  for (const key of COMPONENT_KEYS) {
+    const { problems } = checkTree({
+      'plugins/demo/plugin.meta.json': declaring({ [key]: './node_modules/s.json' }),
+      'plugins/demo/node_modules/s.json': serverConfig(LITERAL),
+    });
+    assert.deepEqual(problems, [notChecked(key, './node_modules/s.json')]);
+  }
+});
+
+test('a declared file that git ignores is reported as not checked', () => {
+  for (const key of COMPONENT_KEYS) {
+    const { problems } = checkTree(
+      {
+        '.gitignore': '*.local.json\n',
+        'plugins/demo/plugin.meta.json': declaring({ [key]: './config/server.local.json' }),
+        'plugins/demo/config/server.local.json': serverConfig(LITERAL),
+      },
+      { git: true },
+    );
+    assert.deepEqual(problems, [notChecked(key, './config/server.local.json')]);
+  }
+});
+
+test('an ignored declared file with a non-ASCII name is reported as not checked', () => {
+  for (const key of COMPONENT_KEYS) {
+    const { problems } = checkTree(
+      {
+        '.gitignore': '*.local.json\n',
+        'plugins/demo/plugin.meta.json': declaring({ [key]: './config/é.local.json' }),
+        'plugins/demo/config/é.local.json': serverConfig(LITERAL),
+      },
+      { git: true },
+    );
+    assert.deepEqual(problems, [notChecked(key, './config/é.local.json')]);
+  }
+});
+
+test('a declared file that git tracks is searched even when a pattern ignores its name', () => {
+  for (const key of COMPONENT_KEYS) {
+    const { problems } = checkTree(
+      {
+        '.gitignore': '*.local.json\n',
+        'plugins/demo/plugin.meta.json': declaring({ [key]: './config/server.local.json' }),
+        'plugins/demo/config/server.local.json': serverConfig(LITERAL),
+      },
+      { git: true, tracked: ['plugins/demo/config/server.local.json'] },
+    );
+    assert.deepEqual(problems, [literalIn('plugins/demo/config/server.local.json')]);
+  }
+});
+
+test('a declared link to a file the checks do not see is reported as not checked', () => {
+  /** Each `target` is written relative to the link, which sits in `plugins/demo/config/`. */
+  const targets = [
+    { target: '../node_modules/s.json', file: 'plugins/demo/node_modules/s.json' },
+    { target: 'server.local.json', file: 'plugins/demo/config/server.local.json', git: true },
+    { target: '../../other/config/server.json', file: 'plugins/other/config/server.json' },
+    { target: '../../../shared/server.json', file: 'shared/server.json' },
+  ];
+  for (const key of COMPONENT_KEYS) {
+    for (const { target, file, git } of targets) {
+      const { problems } = checkTree(
+        {
+          '.gitignore': '*.local.json\n',
+          'plugins/demo/plugin.meta.json': declaring({ [key]: './config/link.json' }),
+          'plugins/demo/config/link.json': { link: target },
+          [file]: serverConfig(LITERAL),
+        },
+        { git },
+      );
+      assert.deepEqual(problems, [notChecked(key, './config/link.json')], `${key} ${target}`);
+    }
+  }
+});
+
+test('a declared link to a file of the plugin is searched and named by the declared path', () => {
+  for (const key of COMPONENT_KEYS) {
+    const { problems } = checkTree({
+      'plugins/demo/plugin.meta.json': declaring({ [key]: './config/link.json' }),
+      'plugins/demo/config/link.json': { link: 'real.json' },
+      'plugins/demo/config/real.json': serverConfig(LITERAL),
+    });
+    assert.deepEqual(problems, [literalIn('plugins/demo/config/link.json')]);
+  }
+});
+
+test('a declared path where nothing exists is reported as missing', () => {
+  for (const key of COMPONENT_KEYS) {
+    const { problems } = checkTree({
+      'plugins/demo/plugin.meta.json': declaring({ [key]: './config/absent.json' }),
+    });
+    assert.deepEqual(problems, [missing(key, './config/absent.json')]);
+  }
+});
+
+test('a declared path outside the plugin is reported and the file is not read', () => {
+  for (const key of COMPONENT_KEYS) {
+    for (const outside of [{ 'outside.json': serverConfig(LITERAL) }, {}]) {
+      const { problems } = checkTree({
+        'plugins/demo/plugin.meta.json': declaring({ [key]: './../../outside.json' }),
+        ...outside,
+      });
+      assert.deepEqual(problems, [escapes(key, './../../outside.json')]);
+    }
+  }
+});
+
+test('a neighbor plugin whose name starts with this one is outside the plugin', () => {
+  for (const key of COMPONENT_KEYS) {
+    const value = './../demo-extra/config/server.json';
+    const { problems } = checkTree({
+      'plugins/demo/plugin.meta.json': declaring({ [key]: value }),
+      'plugins/demo-extra/config/server.json': serverConfig(LITERAL),
+    });
+    assert.deepEqual(problems, [escapes(key, value)]);
+  }
+});
+
+test('a declared file under .git is reported as not checked', () => {
+  for (const key of COMPONENT_KEYS) {
+    const { problems } = checkTree({
+      'plugins/demo/plugin.meta.json': declaring({ [key]: './.git/s.json' }),
+      'plugins/demo/.git/s.json': serverConfig(LITERAL),
+    });
+    assert.deepEqual(problems, [notChecked(key, './.git/s.json')]);
+  }
+});
+
+test('a bad path declared under both keys is reported once for each key', () => {
+  const { problems } = checkTree({
+    'plugins/demo/plugin.meta.json': declaring({
+      mcpServers: './config/absent.json',
+      hooks: './config/absent.json',
+    }),
+  });
+  assert.deepEqual(problems, [
+    missing('hooks', './config/absent.json'),
+    missing('mcpServers', './config/absent.json'),
+  ]);
+});
+
+test('a declared directory is reported and a file named like a config inside it is searched', () => {
+  for (const key of COMPONENT_KEYS) {
+    const { problems } = checkTree({
+      'plugins/demo/plugin.meta.json': declaring({ [key]: './hooks/' }),
+      'plugins/demo/hooks/hooks.json': serverConfig(LITERAL),
+    });
+    assert.deepEqual(problems, [
+      literalIn('plugins/demo/hooks/hooks.json'),
+      directory(key, './hooks/'),
+    ]);
+  }
+});
+
+/**
+ * Asserts that the tree of `entries` plus `file` names the literal in `file` once and, when the
+ * file does not parse, the parse error once.
+ */
+function assertEachProblemOnce(entries, file, label) {
+  const literal = checkTree({ ...entries, [file]: serverConfig(LITERAL) });
+  assert.deepEqual(literal.problems, [literalIn(file)], label);
+
+  const { output, problems } = checkTree({ ...entries, [file]: NOT_JSON });
+  assert.equal(problems.length, 1, `${label}: ${output}`);
+  assert.ok(problems[0].startsWith(`${file}: not valid JSON: `), output);
+}
+
+test('a declared file named like a config reports each problem once', () => {
+  for (const [key, name] of [
+    ['mcpServers', '.mcp.json'],
+    ['hooks', 'hooks/hooks.json'],
+  ]) {
+    const meta = declaring({ [key]: `./${name}` });
+    const entries = { 'plugins/demo/plugin.meta.json': meta };
+    assertEachProblemOnce(entries, `plugins/demo/${name}`, key);
+  }
+});
+
+test('a config declared by another spelling or through a link reports each problem once', () => {
+  for (const key of COMPONENT_KEYS) {
+    for (const [value, link] of [
+      ['./config/../.mcp.json', {}],
+      ['./config/link.json', { 'plugins/demo/config/link.json': { link: '../.mcp.json' } }],
+    ]) {
+      const entries = { 'plugins/demo/plugin.meta.json': declaring({ [key]: value }), ...link };
+      assertEachProblemOnce(entries, 'plugins/demo/.mcp.json', `${key} ${value}`);
+    }
+  }
+});
+
+test('one file declared under both keys reports each problem once', () => {
+  for (const hooks of ['./config/server.json', './config/../config/server.json']) {
+    const meta = declaring({ mcpServers: './config/server.json', hooks });
+    const entries = { 'plugins/demo/plugin.meta.json': meta };
+    assertEachProblemOnce(entries, 'plugins/demo/config/server.json', hooks);
+  }
+});
+
+/** A plugin sorting after `broken`, whose declared config holds a literal. */
+const LEAKY_NEIGHBOR = {
+  'plugins/demo/plugin.meta.json': declaring({ mcpServers: './config/server.json' }),
+  'plugins/demo/config/server.json': serverConfig(LITERAL),
+};
+/** The report line about `plugins/broken/plugin.meta.json`. */
+const aboutBroken = (problem) => `plugins/broken/plugin.meta.json: ${problem}`;
+const UNPARSEABLE =
+  'not valid JSON — rewrite it as plain JSON; the configs it declares are not checked';
+const MISSHAPEN =
+  'must be an object whose "components" is an object or null — ' +
+  'rewrite it in that shape; the configs it declares are not checked';
+const notAPath = (key) => `components.${key} must be a path string or null`;
+
+/** What check-security reports for `meta` in `plugins/broken`, next to the leaky plugin. */
+const checkBroken = (meta) =>
+  checkTree({ 'plugins/broken/plugin.meta.json': meta, ...LEAKY_NEIGHBOR });
+
+test('a declaration that cannot be read is reported and the other plugins are checked', () => {
+  const cases = [[`{"env": ${LITERAL}}`, UNPARSEABLE]];
+  for (const key of COMPONENT_KEYS) {
+    for (const value of [{ env: { API_KEY: LITERAL } }, 1, ['./config/server.json']]) {
+      cases.push([declaring({ [key]: value }), notAPath(key)]);
+    }
+  }
+  for (const [meta, problem] of cases) {
+    assert.deepEqual(
+      checkBroken(meta).problems,
+      [aboutBroken(problem), literalIn('plugins/demo/config/server.json')],
+      meta,
+    );
+  }
+});
+
+test('a plugin.meta.json of the wrong shape is reported once', () => {
+  for (const meta of ['null', '[]', declaring('./config/server.json'), declaring([])]) {
+    assert.deepEqual(
+      checkBroken(meta).problems,
+      [aboutBroken(MISSHAPEN), literalIn('plugins/demo/config/server.json')],
+      meta,
+    );
+  }
+});
+
+test('a report about plugin.meta.json quotes neither its text nor a value of the wrong type', () => {
+  for (const [meta, problem] of [
+    [`{"env": ${LITERAL}}`, UNPARSEABLE],
+    [declaring({ mcpServers: { env: { API_KEY: LITERAL } } }), notAPath('mcpServers')],
+  ]) {
+    const { output, problems } = checkTree({ 'plugins/broken/plugin.meta.json': meta });
+    assert.deepEqual(problems, [aboutBroken(problem)], meta);
+    assert.doesNotMatch(output, /synthetic/, meta);
+  }
+});
+
+test('a value of the wrong type under one key leaves the other key checked', () => {
+  const { problems } = checkTree({
+    'plugins/demo/plugin.meta.json': declaring({ hooks: 1, mcpServers: './config/server.json' }),
+    'plugins/demo/config/server.json': serverConfig(LITERAL),
+  });
+  assert.deepEqual(problems, [
+    `plugins/demo/plugin.meta.json: ${notAPath('hooks')}`,
+    literalIn('plugins/demo/config/server.json'),
+  ]);
+});
+
+test('a plugin that declares no config passes', () => {
+  for (const meta of [
+    declaring({ mcpServers: null, hooks: null }),
+    declaring({ mcpServers: '', hooks: '' }),
+    declaring({}),
+    declaring(null),
+    JSON.stringify({}),
+  ]) {
+    const { problems } = checkTree({ 'plugins/demo/plugin.meta.json': meta });
+    assert.deepEqual(problems, [], meta);
+  }
+});
+
+test('a declared value no file can have is reported as missing and the other plugins are checked', () => {
+  for (const key of COMPONENT_KEYS) {
+    for (const value of [`./${'a'.repeat(300)}.json`, './config/\u0000.json']) {
+      const problem = `points at missing file — create it or set components.${key} to null`;
+      assert.deepEqual(
+        checkBroken(declaring({ [key]: value })).problems,
+        [
+          aboutBroken(`components.${key} "${value}" ${problem}`),
+          literalIn('plugins/demo/config/server.json'),
+        ],
+        key,
+      );
+    }
+  }
 });
 
 test('markdown scanning ignores fences, code spans and HTML comments', () => {

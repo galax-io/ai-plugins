@@ -1,0 +1,5 @@
+{
+  "components": {
+    "mcpServers": "./config/server.json"
+  }
+}
