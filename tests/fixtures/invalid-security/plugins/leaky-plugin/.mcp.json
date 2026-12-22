@@ -6,6 +6,14 @@
       "env": {
         "EXAMPLE_API_KEY": "hardcoded-not-a-placeholder"
       }
+    },
+    "unquoted": {
+      "command": "npx",
+      "args": ["-y", "example-mcp-server"],
+      "env": {
+        "password": 12345678,
+        "apiKey": ["synthetic-array-literal"]
+      }
     }
   }
 }

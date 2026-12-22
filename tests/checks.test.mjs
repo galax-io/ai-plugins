@@ -1,6 +1,14 @@
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, readFileSync, rmSync, appendFileSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -33,6 +41,35 @@ function copyFixture(name) {
   test.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
+
+/**
+ * Runs check-security on a tree whose only file is a plugin's `.mcp.json` holding `config`.
+ * `messages` is what it reported about that file; the exit code is asserted to agree with it.
+ */
+function checkConfig(config) {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'gpk-'));
+  test.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(path.join(root, 'plugins', 'demo'), { recursive: true });
+  writeFileSync(path.join(root, 'plugins', 'demo', '.mcp.json'), JSON.stringify(config));
+
+  const { code, output } = runScript('check-security.mjs', root);
+  const prefix = '  plugins/demo/.mcp.json: ';
+  const messages = output
+    .split('\n')
+    .filter((line) => line.startsWith(prefix))
+    .map((line) => line.slice(prefix.length));
+  if (messages.length > 0) {
+    assert.equal(code, 1, output);
+  } else {
+    assert.equal(code, 0, output);
+    assert.match(output, /check-security: ok/);
+  }
+  return { code, output, messages };
+}
+
+/** The message for a literal held by `name`: `"key"`, or `"key"[index]` for an array element. */
+const literalValue = (name) =>
+  `${name} holds a literal value — use a \${VAR} placeholder and let the user supply it`;
 
 test('valid fixture passes every check', () => {
   for (const script of [
@@ -156,6 +193,171 @@ test('credential shapes are recognized wherever they appear', () => {
 
   assert.deepEqual(findSecrets({ env: { API_KEY: '${DEMO_KEY}' } }), []);
   assert.equal(findSecrets({ env: { API_KEY: 'literal' } }).length, 1);
+});
+
+test('a placeholder in an array under a secret key passes', () => {
+  assert.deepEqual(checkConfig({ apiKey: ['${API_KEY}'] }).messages, []);
+});
+
+test('booleans and null under a secret key pass', () => {
+  for (const config of [
+    { password: true },
+    { password: false },
+    { password: null },
+    { token_ttl: true },
+    { max_tokens: null },
+  ]) {
+    assert.deepEqual(checkConfig(config).messages, [], JSON.stringify(config));
+  }
+});
+
+test('a literal string under a secret key is reported whatever the key name, a placeholder passes', () => {
+  assert.deepEqual(checkConfig({ password: 'literal' }).messages, [literalValue('"password"')]);
+  assert.deepEqual(checkConfig({ max_tokens: '4096' }).messages, [literalValue('"max_tokens"')]);
+  assert.deepEqual(checkConfig({ token_ttl: 'literal' }).messages, [literalValue('"token_ttl"')]);
+  assert.deepEqual(checkConfig({ password: '${DB_PASSWORD}' }).messages, []);
+});
+
+test('values under keys that name no secret pass', () => {
+  const config = { command: 'npx', port: 8080, args: ['literal', 8080] };
+  assert.deepEqual(checkConfig(config).messages, []);
+});
+
+test('an empty array under a secret key passes', () => {
+  assert.deepEqual(checkConfig({ apiKey: [] }).messages, []);
+});
+
+test('an object or a nested array under a secret key is not itself a literal value', () => {
+  assert.deepEqual(checkConfig({ apiKey: { value: 'literal' } }).messages, []);
+  assert.deepEqual(checkConfig({ apiKey: [['literal']] }).messages, []);
+});
+
+test('an object in an array under a secret key is still checked key by key', () => {
+  const config = { apiKey: [{ password: 'literal' }] };
+  assert.deepEqual(checkConfig(config).messages, [literalValue('"password"')]);
+});
+
+test('a literal string in an array under a secret key is reported with its index', () => {
+  const { messages } = checkConfig({ apiKey: ['literal'] });
+  assert.deepEqual(messages, [literalValue('"apiKey"[0]')]);
+});
+
+test('placeholders in an array under a secret key pass, the literal beside them is reported', () => {
+  const { messages } = checkConfig({ apiKey: ['${API_KEY}', 'literal', '', '$API_KEY'] });
+  assert.deepEqual(messages, [literalValue('"apiKey"[1]')]);
+});
+
+test('every literal string in an array under a secret key is reported', () => {
+  const { messages } = checkConfig({ apiKey: ['first-literal', 'second-literal'] });
+  assert.deepEqual(messages, [literalValue('"apiKey"[0]'), literalValue('"apiKey"[1]')]);
+});
+
+test('a string in an array is reported unless the whole of it is a placeholder', () => {
+  const { messages } = checkConfig({ apiKey: ['Bearer ${TOKEN}', '$api_key'] });
+  assert.deepEqual(messages, [literalValue('"apiKey"[0]'), literalValue('"apiKey"[1]')]);
+});
+
+test('a variable name listed in an array under a secret key is reported like any string', () => {
+  const { messages } = checkConfig({ requiredSecrets: ['API_KEY'] });
+  assert.deepEqual(messages, [literalValue('"requiredSecrets"[0]')]);
+});
+
+test('an element another rule names is reported by both rules', () => {
+  const placeholder = 'use a ${VAR} placeholder';
+  assert.deepEqual(checkConfig({ tokens: ['--api-key', 'x'] }).messages, [
+    literalValue('"tokens"[0]'),
+    literalValue('"tokens"[1]'),
+    `tokens[0] passes "--api-key" a literal value — ${placeholder}`,
+  ]);
+  // Assembled at runtime so no committed file carries a token-shaped literal.
+  const token = `${'s'}k-live-${'a'.repeat(20)}`;
+  assert.deepEqual(checkConfig({ apiKey: [token] }).messages, [
+    literalValue('"apiKey"[0]'),
+    'apiKey[0] looks like a live credential',
+  ]);
+});
+
+test('an unquoted number under a secret key is reported without being printed', () => {
+  const { output, messages } = checkConfig({ password: 12345678 });
+  assert.deepEqual(messages, [literalValue('"password"')]);
+  assert.doesNotMatch(output, /12345678/);
+});
+
+test('in an array under a secret key a number is reported and booleans and null are not', () => {
+  const { output, messages } = checkConfig({ apiKey: [12345678, true, null] });
+  assert.deepEqual(messages, [literalValue('"apiKey"[0]')]);
+  assert.doesNotMatch(output, /12345678/);
+});
+
+test('a number under admin_token is reported: admin is not the word min', () => {
+  const { output, messages } = checkConfig({ admin_token: 12345678 });
+  assert.deepEqual(messages, [literalValue('"admin_token"')]);
+  assert.doesNotMatch(output, /12345678/);
+});
+
+test('zero, a negative and a fractional number under a secret key are reported', () => {
+  for (const password of [0, -1, 1.5]) {
+    const { messages } = checkConfig({ password });
+    assert.deepEqual(messages, [literalValue('"password"')], `password: ${password}`);
+  }
+});
+
+test('a number under maxtokens is reported: a name with no word boundary is not a limit', () => {
+  const { messages } = checkConfig({ maxtokens: 4096 });
+  assert.deepEqual(messages, [literalValue('"maxtokens"')]);
+});
+
+test('a number under a secret key that names a limit or a lifetime passes', () => {
+  for (const config of [{ max_tokens: 4096 }, { tokenLimit: 1000 }, { token_ttl: 3600 }]) {
+    assert.deepEqual(checkConfig(config).messages, [], JSON.stringify(config));
+  }
+});
+
+test('in an array under a limits key numbers pass and a literal string is still reported', () => {
+  assert.deepEqual(checkConfig({ token_limits: [1000, 4096] }).messages, []);
+  const { messages } = checkConfig({ token_limits: ['literal'] });
+  assert.deepEqual(messages, [literalValue('"token_limits"[0]')]);
+});
+
+test('a number passes under a name that holds any word for a limit, a count or a lifetime', () => {
+  const names = [
+    'token_max',
+    'token_min',
+    'token_limit',
+    'token_limits',
+    'token_count',
+    'token_counts',
+    'token_num',
+    'token_length',
+    'token_ttl',
+    'token_timeout',
+    'token_expiry',
+    'token_expires',
+    'token_expiration',
+    'token_lifetime',
+  ];
+  const { messages } = checkConfig(Object.fromEntries(names.map((name) => [name, 1])));
+  assert.deepEqual(messages, []);
+});
+
+test('words of a key name are split on hyphens, dots and spaces as on underscores', () => {
+  const config = { 'token-max': 1, 'token.max': 1, 'token max': 1 };
+  assert.deepEqual(checkConfig(config).messages, []);
+});
+
+test('words of a key name are split at case boundaries, after acronyms and digits too', () => {
+  const config = { tokenLimit: 1, APITokenTTL: 1, MAXTokens: 1, token2Max: 1 };
+  assert.deepEqual(checkConfig(config).messages, []);
+});
+
+test('literal values under secret keys of a committed config are rejected and not printed', () => {
+  const { code, output } = runScript('check-security.mjs', fixture('invalid-security'));
+  assert.equal(code, 1);
+  assert.match(output, /check-security: 5 problem\(s\)/);
+  const report = (name) => `plugins/leaky-plugin/.mcp.json: ${literalValue(name)}`;
+  assert.ok(output.includes(report('"password"')), output);
+  assert.ok(output.includes(report('"apiKey"[0]')), output);
+  assert.doesNotMatch(output, /12345678|synthetic-array-literal/);
 });
 
 test('markdown scanning ignores fences, code spans and HTML comments', () => {

@@ -49,6 +49,7 @@
     "licence",
     "logback",
     "markdownlint",
+    "maxtokens",
     "mcpb",
     "mjs",
     "mvnw",

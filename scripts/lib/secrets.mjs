@@ -9,6 +9,13 @@ const SECRETISH_KEY = /token|secret|password|passwd|api[_-]?key|credential|autho
 // `--api-key <value>` in an args array is how most MCP servers actually take a key.
 const SECRETISH_FLAG = /^--?[A-Za-z0-9-]*(?:token|secret|password|api[_-]?key|credential)/i;
 const PLACEHOLDER = /^\$\{[^}]+\}$|^\$[A-Z_][A-Z0-9_]*$|^$/;
+const NAME_WORD_BOUNDARY = /[_.\s-]+|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/;
+/** Words of a key name that say its number is a limit, a count or a lifetime, not a secret. */
+const QUANTITY_WORDS = new Set([
+  ...['max', 'min', 'limit', 'limits'],
+  ...['count', 'counts', 'num', 'length'],
+  ...['ttl', 'timeout', 'expiry', 'expires', 'expiration', 'lifetime'],
+]);
 
 // Vendor prefixes assembled from parts so this file carries no contiguous token
 // for a secret scanner to flag. Shapes that are a credential wherever they appear.
@@ -30,9 +37,28 @@ export function looksLikeCredential(value) {
   return CREDENTIAL_SHAPE.test(value);
 }
 
+function namesQuantity(key) {
+  return key.split(NAME_WORD_BOUNDARY).some((word) => QUANTITY_WORDS.has(word.toLowerCase()));
+}
+
+/** Whether `value` under the secret-looking `key` is a literal the user should have supplied. */
+function isLiteralSecret(key, value) {
+  if (typeof value === 'number') return !namesQuantity(key);
+  return typeof value === 'string' && !isPlaceholder(value);
+}
+
 /** Messages describing every literal credential in a parsed config object. */
 export function findSecrets(config) {
   const problems = [];
+
+  /** Reports a literal held by the secret-looking `key`; `name` is how the message calls it. */
+  const checkHeld = (key, name, value) => {
+    if (isLiteralSecret(key, value)) {
+      problems.push(
+        `${name} holds a literal value — use a \${VAR} placeholder and let the user supply it`,
+      );
+    }
+  };
 
   const visit = (node, trail) => {
     if (typeof node === 'string') {
@@ -56,10 +82,12 @@ export function findSecrets(config) {
     }
     if (node && typeof node === 'object') {
       for (const [key, value] of Object.entries(node)) {
-        if (SECRETISH_KEY.test(key) && typeof value === 'string' && !isPlaceholder(value)) {
-          problems.push(
-            `"${key}" holds a literal value — use a \${VAR} placeholder and let the user supply it`,
-          );
+        if (SECRETISH_KEY.test(key)) {
+          if (Array.isArray(value)) {
+            value.forEach((item, i) => checkHeld(key, `"${key}"[${i}]`, item));
+          } else {
+            checkHeld(key, `"${key}"`, value);
+          }
         }
         visit(value, trail ? `${trail}.${key}` : key);
       }
