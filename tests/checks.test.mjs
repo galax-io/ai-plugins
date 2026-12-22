@@ -227,9 +227,15 @@ test('an empty array under a secret key passes', () => {
   assert.deepEqual(checkConfig({ apiKey: [] }).messages, []);
 });
 
-test('an object or a nested array under a secret key is not itself a literal value', () => {
-  assert.deepEqual(checkConfig({ apiKey: { value: 'literal' } }).messages, []);
-  assert.deepEqual(checkConfig({ apiKey: [['literal']] }).messages, []);
+test('a literal nested under a secret key is reported with its path', () => {
+  assert.deepEqual(checkConfig({ apiKeys: { prod: 'literal', dev: '${DEV_KEY}' } }).messages, [
+    literalValue('"apiKeys".prod'),
+  ]);
+  assert.deepEqual(checkConfig({ password: [['x']] }).messages, [literalValue('"password"[0][0]')]);
+});
+
+test('a limit or a kind nested under a secret key passes', () => {
+  assert.deepEqual(checkConfig({ token: { max: 4096, type: 'bearer' } }).messages, []);
 });
 
 test('an object in an array under a secret key is still checked key by key', () => {
@@ -257,9 +263,36 @@ test('a string in an array is reported unless the whole of it is a placeholder',
   assert.deepEqual(messages, [literalValue('"apiKey"[0]'), literalValue('"apiKey"[1]')]);
 });
 
-test('a variable name listed in an array under a secret key is reported like any string', () => {
-  const { messages } = checkConfig({ requiredSecrets: ['API_KEY'] });
-  assert.deepEqual(messages, [literalValue('"requiredSecrets"[0]')]);
+test('an array that names secrets or methods passes, a literal beside a name is reported', () => {
+  assert.deepEqual(checkConfig({ requiredSecrets: ['API_KEY'] }).messages, []);
+  const methods = { token_endpoint_auth_methods: ['client_secret_basic'] };
+  assert.deepEqual(checkConfig(methods).messages, []);
+  const { messages } = checkConfig({ requiredSecrets: ['API_KEY', 'literal', 'ABCD_1234'] });
+  assert.deepEqual(messages, [
+    literalValue('"requiredSecrets"[1]'),
+    literalValue('"requiredSecrets"[2]'),
+  ]);
+});
+
+test('a literal joined to a secret flag is reported without being printed', () => {
+  const flagged = 'args[0] passes "--api-key" a literal value — use a ${VAR} placeholder';
+  for (const args of [['--api-key=literal'], ['--api-key=literal', 'x'], ['--api-key=12345678']]) {
+    const { output, messages } = checkConfig({ args });
+    assert.deepEqual(messages, [flagged], JSON.stringify(args));
+    assert.doesNotMatch(output, /=literal|12345678/);
+  }
+});
+
+test('a placeholder, a limit or a boolean joined to a secret flag passes', () => {
+  const args = ['--api-key=${API_KEY}', '--max-tokens=4096', '--use-token=true'];
+  assert.deepEqual(checkConfig({ args }).messages, []);
+});
+
+test('a number after a secret flag is reported unless the flag names a limit', () => {
+  assert.deepEqual(checkConfig({ args: ['--api-key', 12345678] }).messages, [
+    'args[0] passes "--api-key" a literal value — use a ${VAR} placeholder',
+  ]);
+  assert.deepEqual(checkConfig({ args: ['--max-tokens', 4096] }).messages, []);
 });
 
 test('an element another rule names is reported by both rules', () => {
@@ -335,6 +368,18 @@ test('a number passes under a name that holds any word for a limit, a count or a
     'token_expires',
     'token_expiration',
     'token_lifetime',
+    'tokens',
+    'tokenBudget',
+    'tokensPerMinute',
+    'tokenSize',
+    'token_window',
+    'token_expire',
+    'tokenRefreshInterval',
+    'tokenRetries',
+    'token_seconds',
+    'token_version',
+    'token_port',
+    'secret_per_minute',
   ];
   const { messages } = checkConfig(Object.fromEntries(names.map((name) => [name, 1])));
   assert.deepEqual(messages, []);

@@ -10,12 +10,16 @@ const SECRETISH_KEY = /token|secret|password|passwd|api[_-]?key|credential|autho
 const SECRETISH_FLAG = /^--?[A-Za-z0-9-]*(?:token|secret|password|api[_-]?key|credential)/i;
 const PLACEHOLDER = /^\$\{[^}]+\}$|^\$[A-Z_][A-Z0-9_]*$|^$/;
 const NAME_WORD_BOUNDARY = /[_.\s-]+|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/;
-/** Words of a key name that say its number is a limit, a count or a lifetime, not a secret. */
+/** Words of a key name that say its number is a limit, a count or a setting, not a secret. */
 const QUANTITY_WORDS = new Set([
-  ...['max', 'min', 'limit', 'limits'],
-  ...['count', 'counts', 'num', 'length'],
-  ...['ttl', 'timeout', 'expiry', 'expires', 'expiration', 'lifetime'],
+  ...['max', 'min', 'limit', 'limits', 'size', 'budget', 'per', 'window'],
+  ...['count', 'counts', 'num', 'length', 'retries', 'tokens'],
+  ...['ttl', 'timeout', 'expire', 'expiry', 'expires', 'expiration', 'lifetime'],
+  ...['interval', 'seconds', 'version', 'port'],
 ]);
+/** Last words of a key name that say what it lists are names, not secrets. */
+const NAMING_WORDS = new Set(['name', 'names', 'method', 'methods', 'type', 'types']);
+const VARIABLE_NAME = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/;
 
 // Vendor prefixes assembled from parts so this file carries no contiguous token
 // for a secret scanner to flag. Shapes that are a credential wherever they appear.
@@ -37,8 +41,24 @@ export function looksLikeCredential(value) {
   return CREDENTIAL_SHAPE.test(value);
 }
 
+function nameWords(key) {
+  return key.split(NAME_WORD_BOUNDARY).map((word) => word.toLowerCase());
+}
+
 function namesQuantity(key) {
-  return key.split(NAME_WORD_BOUNDARY).some((word) => QUANTITY_WORDS.has(word.toLowerCase()));
+  return nameWords(key).some((word) => QUANTITY_WORDS.has(word));
+}
+
+/** Whether a string nested under `key` names a secret or a kind of one, like `API_KEY`. */
+function isName(key, value) {
+  if (NAMING_WORDS.has(nameWords(key).at(-1))) return true;
+  return VARIABLE_NAME.test(value) && SECRETISH_KEY.test(value);
+}
+
+/** The value of `--flag=value`: all of it is text, so a number or a boolean is read back as one. */
+function joinedValue(text) {
+  if (text === 'true' || text === 'false') return text === 'true';
+  return /^-?\d+(?:\.\d+)?$/.test(text) ? Number(text) : text;
 }
 
 /** Whether `value` under the secret-looking `key` is a literal the user should have supplied. */
@@ -51,9 +71,19 @@ function isLiteralSecret(key, value) {
 export function findSecrets(config) {
   const problems = [];
 
-  /** Reports a literal held by the secret-looking `key`; `name` is how the message calls it. */
-  const checkHeld = (key, name, value) => {
-    if (isLiteralSecret(key, value)) {
+  /**
+   * Reports every literal held by the secret-looking `key`, however deep; `name` is how the
+   * message calls it. An inner key that looks secret itself is left to `visit`.
+   */
+  const checkHeld = (key, name, value, nested = false) => {
+    if (Array.isArray(value)) {
+      value.forEach((item, i) => checkHeld(key, `${name}[${i}]`, item, true));
+    } else if (value && typeof value === 'object') {
+      for (const [inner, item] of Object.entries(value)) {
+        if (!SECRETISH_KEY.test(inner)) checkHeld(`${key}.${inner}`, `${name}.${inner}`, item, true);
+      }
+    } else if (isLiteralSecret(key, value)) {
+      if (nested && typeof value === 'string' && isName(key, value)) return;
       problems.push(
         `${name} holds a literal value — use a \${VAR} placeholder and let the user supply it`,
       );
@@ -67,14 +97,12 @@ export function findSecrets(config) {
     }
     if (Array.isArray(node)) {
       node.forEach((item, i) => {
-        const next = node[i + 1];
-        if (
-          typeof item === 'string' &&
-          SECRETISH_FLAG.test(item) &&
-          typeof next === 'string' &&
-          !isPlaceholder(next)
-        ) {
-          problems.push(`${trail}[${i}] passes "${item}" a literal value — use a \${VAR} placeholder`);
+        if (typeof item === 'string' && SECRETISH_FLAG.test(item)) {
+          const [flag, ...joined] = item.split('=');
+          const value = joined.length > 0 ? joinedValue(joined.join('=')) : node[i + 1];
+          if (isLiteralSecret(flag, value)) {
+            problems.push(`${trail}[${i}] passes "${flag}" a literal value — use a \${VAR} placeholder`);
+          }
         }
         visit(item, `${trail}[${i}]`);
       });
@@ -82,13 +110,7 @@ export function findSecrets(config) {
     }
     if (node && typeof node === 'object') {
       for (const [key, value] of Object.entries(node)) {
-        if (SECRETISH_KEY.test(key)) {
-          if (Array.isArray(value)) {
-            value.forEach((item, i) => checkHeld(key, `"${key}"[${i}]`, item));
-          } else {
-            checkHeld(key, `"${key}"`, value);
-          }
-        }
+        if (SECRETISH_KEY.test(key)) checkHeld(key, `"${key}"`, value);
         visit(value, trail ? `${trail}.${key}` : key);
       }
     }
