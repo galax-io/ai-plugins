@@ -10,8 +10,8 @@ metadata:
     galaxio.io/uses.gatling-jdbc-plugin: "docs: galaxio-gatling plugin teaches agents the JDBC protocol"
     galaxio.io/uses.gatling-amqp-plugin: "docs: galaxio-gatling plugin teaches agents the AMQP protocol"
     galaxio.io/plans.sbt-schema-registry-plugin: "docs: skills for Schema Registry in Kafka projects"
-    galaxio.io/plans.galaxio-cli: "docs: skills drive scaffolding and run reports through the CLI"
-    galaxio.io/plans.galaxio-template-registry: "docs: skills pick templates from the registry"
+    galaxio.io/uses.galaxio-cli: "api: skill evals render their projects with the CLI"
+    galaxio.io/uses.galaxio-template-registry: "template: skill evals take their templates from the registry"
     galaxio.io/plans.templates-gatling: "docs: skills follow the project layout of the templates"
     galaxio.io/plans.docker-images: "docs: skills build and run tests in the CI images"
     galaxio.io/plans.parsec: "docs: skills analyse run results through parsec"
@@ -23,6 +23,8 @@ spec:
   lifecycle: production
   owner: galaxio
   dependsOn:
+    - component:default/galaxio-template-registry
+    - component:default/galaxio-cli
     - component:default/gatling-picatinny
     - component:default/gatling-kafka-plugin
     - component:default/gatling-jdbc-plugin
