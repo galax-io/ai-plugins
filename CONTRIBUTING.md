@@ -93,9 +93,12 @@ Never commit a credential, not even a throwaway one.
 
 Both are passed through to the generated manifests by `npm run sync`.
 
-`check-security.mjs` fails any `hooks.json`, `.mcp.json` or `mcp.json` where a
-token-shaped key holds a literal value, and any machine-specific absolute path such as
-`/Users/you/...`.
+`check-security.mjs` fails any `hooks.json`, `.mcp.json` or `mcp.json`, and any config that
+`components.hooks` or `components.mcpServers` declares, where a token-shaped key holds a literal
+value, and any machine-specific absolute path such as `/Users/you/...`.
+
+A declared config must be a file of plain JSON inside the plugin, outside `node_modules` and not
+ignored by git. A declaration that points at anything else fails the check.
 
 ## 8. Scripts inside a plugin
 
