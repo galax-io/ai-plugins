@@ -197,10 +197,12 @@ function reach(entry, skillDir) {
         if (!inside(target)) continue;
         // A link to a directory reaches everything in it — "see the [references]
         // folder" is a real way to point an agent at a tree, and marking only the
-        // directory would leave every file under it looking like an orphan.
-        if (isDir(target)) for (const f of walk(target)) seen.add(identity(f));
-        else if (PARSED_AS_MARKDOWN.has(path.extname(target))) queue.push(target);
-        else seen.add(identity(target));
+        // directory would leave every file under it looking like an orphan. The
+        // Markdown in it is read for its own links, as if linked one by one.
+        for (const f of isDir(target) ? walk(target, () => true) : [target]) {
+          if (PARSED_AS_MARKDOWN.has(path.extname(f))) queue.push(f);
+          else seen.add(identity(f));
+        }
       }
     }
   }

@@ -77,13 +77,16 @@ jobs:
         with:
           fetch-depth: 0
 
+      # The two images below are pinned by digest, with the tag of that digest beside it. Dependabot does not update a
+      # `docker://` reference, so they are raised by hand: `docker buildx imagetools inspect <image>:<tag>` prints the
+      # digest of a tag; change the digest and the tag together.
       - name: Scan for committed secrets
-        uses: docker://zricethezav/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f # latest on 2026-11-30
+        uses: docker://zricethezav/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f # v8.30.1
         with:
           args: detect --source=/github/workspace --redact --verbose
 
       - name: Lint workflow files
-        uses: docker://rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 # latest on 2026-11-30
+        uses: docker://rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 # 1.7.12
         with:
           args: -color
 
