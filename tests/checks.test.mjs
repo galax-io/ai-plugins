@@ -75,11 +75,11 @@ const literalValue = (name) =>
 /**
  * Runs check-security on a throwaway tree. `entries` maps a path below its root to the content of a
  * file or, as `{ link }`, to the target of a symbolic link. With `git` the tree is a work copy, and
- * the `tracked` paths are added to its index even when ignored. `problems` is every reported line;
- * the exit code and the summary are asserted to agree with it, and no part of `LITERAL` to be
- * printed.
+ * the `tracked` paths are added to its index even when ignored. With `viaLink` the check is given
+ * the tree as a symbolic link to it. `problems` is every reported line; the exit code and the
+ * summary are asserted to agree with it, and no part of `LITERAL` to be printed.
  */
-function checkTree(entries, { git = false, tracked = [] } = {}) {
+function checkTree(entries, { git = false, tracked = [], viaLink = false } = {}) {
   const root = mkdtempSync(path.join(os.tmpdir(), 'gpk-'));
   test.after(() => rmSync(root, { recursive: true, force: true }));
   for (const [rel, content] of Object.entries(entries)) {
@@ -96,7 +96,14 @@ function checkTree(entries, { git = false, tracked = [] } = {}) {
     if (tracked.length > 0) inRoot('add', '-f', '--', ...tracked);
   }
 
-  const { code, output } = runScript('check-security.mjs', root);
+  let checked = root;
+  if (viaLink) {
+    checked = `${root}-link`;
+    symlinkSync(root, checked);
+    test.after(() => rmSync(checked, { force: true }));
+  }
+
+  const { code, output } = runScript('check-security.mjs', checked);
   assert.doesNotMatch(output, /synthetic/);
   const problems = output
     .split('\n')
@@ -529,7 +536,7 @@ test('hooks.json, .mcp.json and mcp.json are searched whether or not anything de
       expected.push(literalIn(`plugins/${plugin}/${name}`));
     }
   }
-  assert.deepEqual(checkTree(entries).problems, expected);
+  assert.deepEqual(checkTree(entries).problems.toSorted(), expected.toSorted());
 });
 
 test('a declared path written without ./ is checked like any other', () => {
@@ -661,6 +668,10 @@ test('a declared link to a file the checks do not see is reported as not checked
     { target: '../node_modules/s.json', file: 'plugins/demo/node_modules/s.json' },
     { target: 'server.local.json', file: 'plugins/demo/config/server.local.json', git: true },
     { target: '../../other/config/server.json', file: 'plugins/other/config/server.json' },
+    {
+      target: '../../demo-extra/config/server.json',
+      file: 'plugins/demo-extra/config/server.json',
+    },
     { target: '../../../shared/server.json', file: 'shared/server.json' },
   ];
   for (const key of COMPONENT_KEYS) {
@@ -802,6 +813,24 @@ test('one file declared under both keys reports each problem once', () => {
   }
 });
 
+test('a tree reached through a symbolic link is checked like any other', () => {
+  const { problems } = checkTree(
+    {
+      'plugins/demo/plugin.meta.json': declaring({
+        hooks: './config/server.json',
+        mcpServers: './.mcp.json',
+      }),
+      'plugins/demo/config/server.json': serverConfig(LITERAL),
+      'plugins/demo/.mcp.json': serverConfig(LITERAL),
+    },
+    { viaLink: true },
+  );
+  assert.deepEqual(problems, [
+    literalIn('plugins/demo/.mcp.json'),
+    literalIn('plugins/demo/config/server.json'),
+  ]);
+});
+
 /** A plugin sorting after `broken`, whose declared config holds a literal. */
 const LEAKY_NEIGHBOR = {
   'plugins/demo/plugin.meta.json': declaring({ mcpServers: './config/server.json' }),
@@ -823,7 +852,7 @@ const checkBroken = (meta) =>
 test('a declaration that cannot be read is reported and the other plugins are checked', () => {
   const cases = [[`{"env": ${LITERAL}}`, UNPARSEABLE]];
   for (const key of COMPONENT_KEYS) {
-    for (const value of [{ env: { API_KEY: LITERAL } }, 1, ['./config/server.json']]) {
+    for (const value of [{ env: { API_KEY: LITERAL } }, 1, 0, false, ['./config/server.json']]) {
       cases.push([declaring({ [key]: value }), notAPath(key)]);
     }
   }
@@ -837,7 +866,15 @@ test('a declaration that cannot be read is reported and the other plugins are ch
 });
 
 test('a plugin.meta.json of the wrong shape is reported once', () => {
-  for (const meta of ['null', '[]', declaring('./config/server.json'), declaring([])]) {
+  for (const meta of [
+    'null',
+    '[]',
+    declaring('./config/server.json'),
+    declaring([]),
+    declaring(''),
+    declaring(false),
+    declaring(0),
+  ]) {
     assert.deepEqual(
       checkBroken(meta).problems,
       [aboutBroken(MISSHAPEN), literalIn('plugins/demo/config/server.json')],
