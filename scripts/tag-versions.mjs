@@ -5,10 +5,17 @@
  *   node scripts/tag-versions.mjs <before> <after> [--push] [--root <dir>]
  *
  * The version of a plugin is the one in `plugins/<name>/plugin.meta.json`; the tag `<name>/vX.Y.Z` says it is
- * released. For each plugin whose version is new or changed between <before> and <after> the script names that tag.
- * Without --push it only prints `tag <name>` for each. With --push it tags <after> and pushes each tag; a tag that
- * exists, here or on origin, is skipped and never moved. <after> has to be on origin/main. Every version is checked
- * before the first tag is made, so a bad manifest tags nothing.
+ * released. For each plugin whose version is new or changed between <before> and <after> the script names that tag:
+ * `tag <name>/vX.Y.Z`, or `skip <name>/vX.Y.Z (exists)` when the tag exists and holds that version. Without --push it
+ * only prints. With --push it tags <after> and pushes each tag, and <after> has to be on origin/main. A tag that
+ * exists is never moved.
+ *
+ * Every version is checked before the first tag is made, so a refused version tags nothing, and one run names every
+ * such reason. Refused: a version that is not X.Y.Z; a changed version that is not above the previous X.Y.Z one, or is
+ * below a tag of its plugin in the history of <after>; and a tag of a changed version that holds another version or no
+ * readable manifest, or whose commit cannot be fetched. When a version changed, the run reads the tags here and on
+ * origin, with or without --push, and judges the one on origin where a name is in both. It refuses when it cannot read
+ * the tags of origin or the history is shallow.
  *
  * A version that no tag names and that is above the tags of its plugin is tagged even when <before> has it already:
  * a run of this script that was cancelled in the queue paid nothing, and this one pays it. A plugin that has no tag
