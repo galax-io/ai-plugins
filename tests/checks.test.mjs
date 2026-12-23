@@ -104,7 +104,7 @@ function checkTree(entries, { git = false, tracked = [], viaLink = false } = {})
   }
 
   const { code, output } = runScript('check-security.mjs', checked);
-  assert.doesNotMatch(output, /synthetic/);
+  assert.doesNotMatch(output, /synth/);
   const problems = output
     .split('\n')
     .filter((line) => line.startsWith('  '))
@@ -639,6 +639,150 @@ test('a declared config is searched whatever its extension', () => {
   }
 });
 
+/** The report of the `.mcp.json` of a plugin that holds `text`, without the name of the file. */
+function mcpProblems(text) {
+  const file = 'plugins/demo/.mcp.json';
+  const { problems, output } = checkTree({ [file]: text });
+  for (const problem of problems) assert.ok(problem.startsWith(`${file}: `), output);
+  return problems.map((problem) => problem.slice(file.length + 2));
+}
+const argsProblems = (...args) => mcpProblems(JSON.stringify({ args }));
+
+test('a flag and a literal in one string are reported anywhere in args, by the name of the flag', () => {
+  for (const item of [
+    `--api-key ${LITERAL}`,
+    `--api-key\t${LITERAL}`,
+    `--api-key  ${LITERAL} --port 1`,
+    `--api-key "${LITERAL}"`,
+    `--api-key=${LITERAL} --port 1`,
+    `--api-key = ${LITERAL}`,
+    `--api-key:${LITERAL}`,
+    `--api-key: ${LITERAL}`,
+    `--api-key \${API_KEY}${LITERAL}`,
+    `--api-key=\${API_KEY} ${LITERAL}`,
+    '--api-key 12345678',
+  ]) {
+    const flagged = (i) => `args[${i}] passes "--api-key" a literal value — use a \${VAR} placeholder`;
+    assert.deepEqual(argsProblems(item), [flagged(0)], item);
+    assert.deepEqual(argsProblems(item, 'next'), [flagged(0)], item);
+    assert.deepEqual(argsProblems('first', item, 'next'), [flagged(1)], item);
+  }
+});
+
+test('a flag and a placeholder in one string pass, whatever follows them', () => {
+  for (const item of [
+    '--api-key ${API_KEY}',
+    '--api-key $API_KEY',
+    '--api-key "${API_KEY}"',
+    '--api-key ${input:my key}',
+    '--api-key ${API_KEY} --port 1',
+    '--api-key ${API_KEY} serve',
+    '--api-key=${API_KEY} --port 1',
+    '--api-key = ${API_KEY}',
+    '--api-key: ${API_KEY}',
+    '--use-token --port 1',
+    '--use-token -p 1',
+  ]) {
+    assert.deepEqual(argsProblems(item), [], item);
+    assert.deepEqual(argsProblems(item, 'next'), [], item);
+  }
+});
+
+test('a flag that ends in a space takes the next argument as its value', () => {
+  assert.equal(argsProblems('--api-key ', LITERAL).length, 1);
+  assert.deepEqual(argsProblems('--api-key ', '${API_KEY}'), []);
+});
+
+test('every flag of a string that starts with one is judged by its own value', () => {
+  const passes = (flag, i = 0) => `args[${i}] passes "${flag}" a literal value — use a \${VAR} placeholder`;
+  for (const [args, problems] of [
+    [[`--token=\${T} --password ${LITERAL}`], [passes('--password')]],
+    [[`--token \${T} --password ${LITERAL}`, 'next'], [passes('--password')]],
+    [[`--use-token --password=${LITERAL}`], [passes('--password')]],
+    [[`--max-tokens=4096 -api-key ${LITERAL}`], [passes('-api-key')]],
+    [[`--port 1 --api-key ${LITERAL}`], [passes('--api-key')]],
+    [[`--token ${LITERAL} --password ${LITERAL}`], [passes('--token'), passes('--password')]],
+    [['--token=${T} --password', LITERAL], [passes('--password')]],
+    [['--token=${T} --password ${P} -p 1'], []],
+    [['--token: ${T} -password ${P}'], []],
+    [['--password --port 1', 'next'], []],
+    [['--prompt "send --token abc"'], []],
+  ]) {
+    assert.deepEqual(argsProblems(...args), problems, JSON.stringify(args));
+  }
+});
+
+test('text joined to a placeholder is a literal unless it has the form of a flag', () => {
+  for (const text of [`-9${LITERAL}`, `-${LITERAL}`, `-secret-${LITERAL}`, LITERAL]) {
+    assert.equal(argsProblems(`--password=\${PREFIX} ${text}`).length, 1, text);
+  }
+  for (const flag of ['-p 1', '--port 1', '-v']) {
+    assert.deepEqual(argsProblems(`--password=\${PASSWORD} ${flag}`), [], flag);
+  }
+});
+
+test('a flag that ends in a colon takes the next argument as its value', () => {
+  for (const flag of ['--api-key:', '--api-key: ']) {
+    assert.deepEqual(argsProblems(flag, LITERAL), [
+      'args[0] passes "--api-key" a literal value — use a ${VAR} placeholder',
+    ]);
+    assert.deepEqual(argsProblems(flag, '${API_KEY}'), []);
+  }
+});
+
+test('a limit or a setting passes in one string and in two', () => {
+  for (const [flag, value] of [
+    ['--max-tokens', '4096'],
+    ['--use-token', 'true'],
+  ]) {
+    assert.deepEqual(argsProblems(`${flag} ${value}`, 'next'), []);
+    assert.deepEqual(argsProblems(flag, value, 'next'), []);
+  }
+});
+
+test('a repeated key is reported at any depth, by its place and without its values', () => {
+  const repeated = (place) => `"${place}" is repeated in one object, so a value of it is not checked — keep one`;
+  for (const [text, places] of [
+    [`{"env": {"API_KEY": "${LITERAL}", "API_KEY": "\${API_KEY}"}}`, ['env.API_KEY']],
+    [`{"env": {"API_KEY": "${LITERAL}", "API\\u005fKEY": "\${API_KEY}"}}`, ['env.API_KEY']],
+    [`{"env": {"API_KEY": "${LITERAL}"}, "env": {}}`, ['env']],
+    [`{"a": [{}, {"b": {"k": "${LITERAL}", "k" : 1, "k": 2}}]}`, ['a[1].b.k']],
+    ['{"a": 1, "b": {"c": 1, "c": 2}, "a": 2}', ['b.c', 'a']],
+    ['{"__proto__": 1, "__proto__": 2}', ['__proto__']],
+  ]) {
+    assert.deepEqual(mcpProblems(text), places.map(repeated), text);
+  }
+});
+
+test('the same key in different objects, and text that looks like a key, are not repeated keys', () => {
+  for (const text of [
+    '{"a": {"k": 1}, "b": {"k": 1}, "k": [{"k": 1}, {"k": 1}]}',
+    '{"a": "\\"a\\": 1, {", "b": ["a", "a"], "c": "}", "d": "\\\\", "e": ":"}',
+    '[]',
+    '"text"',
+  ]) {
+    assert.deepEqual(mcpProblems(text), [], text);
+  }
+});
+
+test('no check quotes a file that is not valid JSON', () => {
+  const broken = `{"API_KEY": ${LITERAL}}`;
+  for (const [file, scripts] of [
+    ['.mcp.json', ['check-security.mjs']],
+    ['plugin.meta.json', ['check-security.mjs', 'check-portability.mjs', 'sync-manifests.mjs']],
+    ['.claude-plugin/plugin.json', ['check-links.mjs']],
+  ]) {
+    const root = copyFixture('valid');
+    writeFileSync(path.join(root, 'plugins', 'demo-plugin', file), broken);
+    for (const script of scripts) {
+      const { code, output } = runScript(script, root);
+      assert.equal(code, 1, output);
+      assert.ok(output.includes(`plugins/demo-plugin/${file}: not valid JSON — rewrite it as plain JSON`), output);
+      assert.doesNotMatch(output, /synth|API_KEY/, script);
+    }
+  }
+});
+
 test('a declared config that is not plain JSON is reported as not valid JSON', () => {
   for (const key of COMPONENT_KEYS) {
     const { output, problems } = checkTree({
@@ -646,7 +790,7 @@ test('a declared config that is not plain JSON is reported as not valid JSON', (
       'plugins/demo/config/server.jsonc': NOT_JSON,
     });
     assert.equal(problems.length, 1, `${key}: ${output}`);
-    assert.ok(problems[0].startsWith('plugins/demo/config/server.jsonc: not valid JSON: '), output);
+    assert.ok(problems[0].startsWith('plugins/demo/config/server.jsonc: not valid JSON — rewrite it as plain JSON'), output);
   }
 });
 
@@ -829,7 +973,7 @@ function assertEachProblemOnce(entries, file, label) {
 
   const { output, problems } = checkTree({ ...entries, [file]: NOT_JSON });
   assert.equal(problems.length, 1, `${label}: ${output}`);
-  assert.ok(problems[0].startsWith(`${file}: not valid JSON: `), output);
+  assert.ok(problems[0].startsWith(`${file}: not valid JSON — rewrite it as plain JSON`), output);
 }
 
 test('a declared file named like a config reports each problem once', () => {

@@ -32,12 +32,16 @@ export function readText(file) {
   return readFileSync(file, 'utf8').replace(/^﻿/, '');
 }
 
-/** Throws without a filename — callers own the path, and they report it relative to the root. */
+/**
+ * Throws without a filename — callers own the path, and they report it relative to the root — and
+ * without the parse error, which quotes the text: a secret in it would stay in the CI log.
+ */
 export function readJson(file) {
+  const text = readText(file);
   try {
-    return JSON.parse(readText(file));
-  } catch (error) {
-    throw new Error(`not valid JSON: ${error.message}`);
+    return JSON.parse(text);
+  } catch {
+    throw new Error('not valid JSON — rewrite it as plain JSON');
   }
 }
 

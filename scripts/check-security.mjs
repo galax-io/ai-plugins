@@ -9,7 +9,7 @@
  */
 import { lstatSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { findSecrets } from './lib/secrets.mjs';
+import { findRepeatedKeys, findSecrets } from './lib/secrets.mjs';
 import {
   EXTENSIONLESS_NAMES,
   Reporter,
@@ -202,9 +202,12 @@ function checkConfigSecrets(rel, content, reporter) {
   let config;
   try {
     config = JSON.parse(content);
-  } catch (error) {
-    reporter.error(rel, `not valid JSON: ${error.message}`);
+  } catch {
+    // The parse error is not printed: it quotes the text, which may hold a secret.
+    reporter.error(rel, 'not valid JSON — rewrite it as plain JSON; it is not checked for secrets');
     return;
   }
-  for (const problem of findSecrets(config)) reporter.error(rel, problem);
+  for (const problem of [...findRepeatedKeys(content), ...findSecrets(config)]) {
+    reporter.error(rel, problem);
+  }
 }
