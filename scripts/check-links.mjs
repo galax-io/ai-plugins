@@ -28,6 +28,7 @@ import {
   isDir,
   listDirs,
   listPlugins,
+  readJson,
   readText,
   resolveRoot,
   run,
@@ -89,9 +90,9 @@ function checkManifest(root, file, reporter) {
   const rel = path.relative(root, file);
   let manifest;
   try {
-    manifest = JSON.parse(readText(file));
+    manifest = readJson(file);
   } catch (error) {
-    reporter.error(rel, `not valid JSON: ${error.message}`);
+    reporter.error(rel, error.message);
     return;
   }
 
