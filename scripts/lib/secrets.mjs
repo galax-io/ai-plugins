@@ -8,10 +8,14 @@
 const SECRETISH_KEY = /token|secret|password|passwd|api[_-]?key|credential|authorization/i;
 // `--api-key <value>` in an args array is how most MCP servers actually take a key.
 const SECRETISH_FLAG = /^--?[A-Za-z0-9-]*(?:token|secret|password|api[_-]?key|credential)/i;
-/** An argument that starts with a flag: its name, what separates the value, and the rest of the text. */
+/** A flag with what follows it: its name, what separates the value, and the rest of the text. */
 const FLAG_ARGUMENT = /^(--?[\w.-]+)(\s*[=:]\s*|\s*)([\s\S]*)$/;
-/** The first word of a text; a `${...}` in it is one piece, spaces and all. */
-const FIRST_WORD = /^(?:\$\{[^}]*\}|\S)*/;
+/** The words of a text; a `${...}` or a quoted text in one is a single piece, spaces and all. */
+const WORD = /(?:\$\{[^}]*\}|"[^"]*"|'[^']*'|\S)+/g;
+/** A word that can only be a flag: `--name`, or `-x` of one letter. Other text with a dash may be a value. */
+const FLAG_WORD = /^(?:--[A-Za-z]|-[A-Za-z](?![\w.-]))/;
+/** A single word with one dash, longer than `-x` and given no value: a flag, or the rest of a secret. */
+const DASHED_TEXT = /^-\w[\w.-]+$/;
 const PLACEHOLDER = /^\$\{[^}]+\}$|^\$[A-Z_][A-Z0-9_]*$|^$/;
 const NAME_WORD_BOUNDARY = /[_.\s-]+|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/;
 /** Words of a key name that say its number is a limit, a count or a setting, not a secret. */
@@ -66,23 +70,33 @@ function argumentValue(text) {
 }
 
 /**
- * The flag that `args[i]` starts with and the value it gets, from the same string or from the next
- * argument. In one string the value is the first word after the flag, without its quotes; another
- * flag there is no value.
+ * Each flag of `args[i]`, a string that starts with one, and the value it gets: the first word after
+ * it, without its quotes, or the next argument when the string ends in the flag.
  */
-function flagArgument(args, i) {
-  const [, flag, separator, rest] = FLAG_ARGUMENT.exec(args[i]);
-  const joined = /[=:]/.test(separator);
-  if (!joined && rest === '') {
-    const next = args[i + 1];
-    return { flag, value: typeof next === 'string' ? argumentValue(next) : next };
-  }
-  if (!joined && rest.startsWith('--')) return { flag, value: undefined };
-  const [word] = FIRST_WORD.exec(rest);
-  // `--flag=${VAR} text` joins the text to the value, unless what follows is another flag.
-  const more = rest.slice(word.length).trim();
-  if (joined && more !== '' && !more.startsWith('-')) return { flag, value: rest };
-  return { flag, value: argumentValue(word.replace(/^(["'])(.*)\1$/, '$2')) };
+function flagArguments(args, i) {
+  const starts = [...args[i].matchAll(WORD)]
+    .filter(({ 0: word, index }) => index === 0 || FLAG_WORD.test(word) || SECRETISH_FLAG.test(word))
+    .map(({ index }) => index);
+  const texts = starts.map((start, n) => args[i].slice(start, starts[n + 1]).trim());
+  return texts.flatMap((text, n) => {
+    const parts = FLAG_ARGUMENT.exec(text);
+    if (!parts) return [];
+    const [, flag, separator, rest] = parts;
+    const following = texts[n + 1];
+    if (rest === '') {
+      const next = following || separator.includes('=') ? undefined : args[i + 1];
+      return [{ flag, value: typeof next === 'string' ? argumentValue(next) : next }];
+    }
+    const [word] = rest.match(WORD);
+    if (/[=:]/.test(separator)) {
+      // Text after `--flag=${VAR}` is joined to the value, unless it can only be a flag.
+      if (word !== rest) return [{ flag, value: rest }];
+      if (isPlaceholder(word) && DASHED_TEXT.test(following)) {
+        return [{ flag, value: `${word} ${following}` }];
+      }
+    }
+    return [{ flag, value: argumentValue(word.replace(/^(["'])(.*)\1$/, '$2')) }];
+  });
 }
 
 /** Whether `value` under the secret-looking `key` is a literal the user should have supplied. */
@@ -121,10 +135,13 @@ export function findSecrets(config) {
     }
     if (Array.isArray(node)) {
       node.forEach((item, i) => {
-        if (typeof item === 'string' && SECRETISH_FLAG.test(item)) {
-          const { flag, value } = flagArgument(node, i);
-          if (isLiteralSecret(flag, value)) {
-            problems.push(`${trail}[${i}] passes "${flag}" a literal value — use a \${VAR} placeholder`);
+        if (typeof item === 'string' && item.startsWith('-')) {
+          for (const { flag, value } of flagArguments(node, i)) {
+            if (SECRETISH_FLAG.test(flag) && isLiteralSecret(flag, value)) {
+              problems.push(
+                `${trail}[${i}] passes "${flag}" a literal value — use a \${VAR} placeholder`,
+              );
+            }
           }
         }
         visit(item, `${trail}[${i}]`);

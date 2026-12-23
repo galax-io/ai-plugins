@@ -681,6 +681,7 @@ test('a flag and a placeholder in one string pass, whatever follows them', () =>
     '--api-key = ${API_KEY}',
     '--api-key: ${API_KEY}',
     '--use-token --port 1',
+    '--use-token -p 1',
   ]) {
     assert.deepEqual(argsProblems(item), [], item);
     assert.deepEqual(argsProblems(item, 'next'), [], item);
@@ -690,6 +691,43 @@ test('a flag and a placeholder in one string pass, whatever follows them', () =>
 test('a flag that ends in a space takes the next argument as its value', () => {
   assert.equal(argsProblems('--api-key ', LITERAL).length, 1);
   assert.deepEqual(argsProblems('--api-key ', '${API_KEY}'), []);
+});
+
+test('every flag of a string that starts with one is judged by its own value', () => {
+  const passes = (flag, i = 0) => `args[${i}] passes "${flag}" a literal value — use a \${VAR} placeholder`;
+  for (const [args, problems] of [
+    [[`--token=\${T} --password ${LITERAL}`], [passes('--password')]],
+    [[`--token \${T} --password ${LITERAL}`, 'next'], [passes('--password')]],
+    [[`--use-token --password=${LITERAL}`], [passes('--password')]],
+    [[`--max-tokens=4096 -api-key ${LITERAL}`], [passes('-api-key')]],
+    [[`--port 1 --api-key ${LITERAL}`], [passes('--api-key')]],
+    [[`--token ${LITERAL} --password ${LITERAL}`], [passes('--token'), passes('--password')]],
+    [['--token=${T} --password', LITERAL], [passes('--password')]],
+    [['--token=${T} --password ${P} -p 1'], []],
+    [['--token: ${T} -password ${P}'], []],
+    [['--password --port 1', 'next'], []],
+    [['--prompt "send --token abc"'], []],
+  ]) {
+    assert.deepEqual(argsProblems(...args), problems, JSON.stringify(args));
+  }
+});
+
+test('text joined to a placeholder is a literal unless it has the form of a flag', () => {
+  for (const text of [`-9${LITERAL}`, `-${LITERAL}`, `-secret-${LITERAL}`, LITERAL]) {
+    assert.equal(argsProblems(`--password=\${PREFIX} ${text}`).length, 1, text);
+  }
+  for (const flag of ['-p 1', '--port 1', '-v']) {
+    assert.deepEqual(argsProblems(`--password=\${PASSWORD} ${flag}`), [], flag);
+  }
+});
+
+test('a flag that ends in a colon takes the next argument as its value', () => {
+  for (const flag of ['--api-key:', '--api-key: ']) {
+    assert.deepEqual(argsProblems(flag, LITERAL), [
+      'args[0] passes "--api-key" a literal value — use a ${VAR} placeholder',
+    ]);
+    assert.deepEqual(argsProblems(flag, '${API_KEY}'), []);
+  }
 });
 
 test('a limit or a setting passes in one string and in two', () => {
