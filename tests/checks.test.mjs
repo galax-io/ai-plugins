@@ -249,6 +249,56 @@ test('a bundled file no link reaches is reported; reachability is transitive and
   assert.match(result.output, /1 problem/, 'a link from outside the skill must not count');
 });
 
+/**
+ * Runs check-links on a skill whose SKILL.md body is `body` and that bundles `files` (path -> content).
+ * `unreachable` is the bundled files it reported as reached by no link, relative to the skill.
+ */
+function checkSkillLinks(body, files) {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'gpk-'));
+  test.after(() => rmSync(root, { recursive: true, force: true }));
+  const skill = path.join(root, 'plugins', 'demo', 'skills', 'demo-skill');
+  const tree = { 'SKILL.md': `---\nname: demo-skill\ndescription: Demo.\n---\n\n${body}\n`, ...files };
+  for (const [name, content] of Object.entries(tree)) {
+    mkdirSync(path.dirname(path.join(skill, name)), { recursive: true });
+    writeFileSync(path.join(skill, name), content);
+  }
+  writeFileSync(path.join(root, 'plugins', 'demo', 'plugin.meta.json'), '{"name":"demo","version":"1.0.0"}');
+
+  const { code, output } = runScript('check-links.mjs', root);
+  const unreachable = [...output.matchAll(/demo-skill\/(\S+): no link from SKILL\.md reaches this file/g)].map((m) => m[1]);
+  return { code, output, unreachable };
+}
+
+test('a link to a directory reaches every file in it, nested ones too, and nothing beside it', () => {
+  const files = {
+    'references/one.md': '# One\n',
+    'references/deep/two.md': '# Two\n',
+    'references/deep/data.json': '{}\n',
+  };
+  const linked = checkSkillLinks('See the [references](references/) folder.', files);
+  assert.equal(linked.code, 0, linked.output);
+
+  const stray = checkSkillLinks('See the [references](references/) folder.', {
+    ...files,
+    'extra/stray.md': '# Stray\n',
+  });
+  assert.equal(stray.code, 1, stray.output);
+  assert.deepEqual(stray.unreachable, ['extra/stray.md']);
+});
+
+test('the links of the Markdown files in a linked directory are followed like those of a linked file', () => {
+  const files = {
+    'references/index.md': 'See [more](../extra/more.md), and [all of it](./).\n',
+    'extra/more.md': 'See [last](last.md).\n',
+    'extra/last.md': '# Last\n',
+  };
+  const byFile = checkSkillLinks('See [the index](references/index.md).', files);
+  assert.equal(byFile.code, 0, byFile.output);
+
+  const byDirectory = checkSkillLinks('See the [references](references/) folder.', files);
+  assert.equal(byDirectory.code, 0, byDirectory.output);
+});
+
 test('literal credentials are rejected, including positional ones and inside __fixtures__', () => {
   const result = runScript('check-security.mjs', fixture('invalid-security'));
   assert.equal(result.code, 1);
