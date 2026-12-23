@@ -37,10 +37,10 @@ Rationale: an unreachable file ships and is never loaded, and the next author ed
 ### IV. Every plugin change is a version and a release
 
 - A pull request that touches `plugins/<name>/` MUST raise its `version` in `plugin.meta.json` to a semver strictly greater than the base branch and MUST add a `## [<new version>]` section to `plugins/<name>/CHANGELOG.md` (`check-version-bump.mjs`, the `version bump` job).
-- The unit of release is the marketplace: a merge to `main` publishes at most one `release-<date>`, built by `scripts/release.mjs` from a green `main` only, with each moved plugin's changelog section verbatim. No version moved, no release.
-- `scripts/release.mjs` MUST stay stateless and fail closed: the previous release is read from the Releases API, a dead API or an unresolvable previous tag throws, and one missing changelog section publishes nothing.
+- The unit of release is the plugin. When a raised version reaches `main`, `scripts/tag-versions.mjs` tags it `<name>/vX.Y.Z` (`tag-versions.yml`), and `release-module.yml` publishes that tag as a GitHub Release. A patch of an older line is tagged by hand on `release/<name>/X.Y`. A plugin whose version did not move is not released. A plugin tag does not move the version of the repository (`vX.Y.Z`).
+- `scripts/tag-versions.mjs` MUST check every version before its first tag and MUST NOT move a tag that exists.
 
-Rationale: without a bump Claude Code keeps serving the previous build to everyone who installed it; a fail-open release re-announces the whole marketplace.
+Rationale: without a bump Claude Code keeps serving the previous build to everyone who installed it; a tag publishes at once, and a published version cannot be taken back.
 
 ### V. Fail-closed, dependency-free tooling
 
@@ -115,4 +115,4 @@ a rename or an API that does not exist breaks them unseen.
 - An exception MUST be recorded in the plan's Complexity Tracking with an owner and a removal date.
 - A plan's Constitution Check names only the principles the change touches.
 
-**Version**: 2.0.0 | **Ratified**: 2026-10-20 | **Last Amended**: 2026-12-13
+**Version**: 3.0.0 | **Ratified**: 2026-10-20 | **Last Amended**: 2026-12-23
