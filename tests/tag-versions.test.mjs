@@ -559,6 +559,27 @@ for (const [kind, flags] of TAG_KINDS) {
   });
 }
 
+test('without --push no local tag is made, even where the copy is set to fetch all tags', () => {
+  const repo = newRepo();
+  git(repo.work, 'config', 'remote.origin.tagOpt', '--tags');
+  tagElsewhere(repo, 'alpha/v1.1.0', meta('alpha', '1.1.0'));
+  const head = repo.change('feat: alpha', { alpha: '1.1.0', beta: '2.0.0' });
+  assertNamed(repo, repo.base, head, ['skip alpha/v1.1.0 (exists)'], [[]]);
+  assert.equal(repo.hasTag('alpha/v1.1.0'), false);
+});
+
+for (const [kind, flags] of TAG_KINDS) {
+  test(`${kind} tag of the same version that only this copy holds is skipped and not pushed`, () => {
+    const repo = newRepo();
+    const released = repo.change('feat: alpha', { alpha: '1.1.0', beta: '2.0.0' });
+    git(repo.work, 'tag', ...flags, 'alpha/v1.1.0', released);
+    const head = repo.change('docs: later', { alpha: '1.1.0', beta: '2.0.0' });
+    assertNamed(repo, repo.base, head, ['skip alpha/v1.1.0 (exists)']);
+    assert.equal(commitOf(repo.work, 'alpha/v1.1.0'), released);
+    assert.equal(repo.remoteHasTag('alpha/v1.1.0'), false);
+  });
+}
+
 test('every version that is not X.Y.Z is named in one run, changed or not', () => {
   const repo = newRepo({ alpha: '1.0.0', beta: '2.0' });
   const head = repo.change('fix: alpha', { alpha: '1.1', beta: '2.0' });
@@ -760,6 +781,22 @@ for (const [kind, flags] of TAG_KINDS) {
     assert.equal(commitOf(repo.origin, 'alpha/v1.1.0'), repo.base);
   });
 }
+
+for (const [kind, flags] of TAG_KINDS) {
+  test(`${kind} tag that only this copy holds with another version is refused`, () => {
+    const repo = newRepo();
+    git(repo.work, 'tag', ...flags, 'alpha/v1.1.0', repo.base);
+    const head = repo.change('feat: alpha', { alpha: '1.1.0', beta: '2.0.0' });
+    assertRefused(repo, repo.base, head, problems(otherVersion('alpha', '1.1.0', '1.0.0')));
+  });
+}
+
+test('a tag that only this copy holds with no manifest file is refused', () => {
+  const repo = newRepo();
+  git(repo.work, 'tag', 'alpha/v1.1.0', commitAside(repo, 'alpha', null));
+  const head = repo.change('feat: alpha', { alpha: '1.1.0', beta: '2.0.0' });
+  assertRefused(repo, repo.base, head, problems(noManifest('alpha', '1.1.0')));
+});
 
 for (const [held, manifest] of [
   ['no manifest file', null],
