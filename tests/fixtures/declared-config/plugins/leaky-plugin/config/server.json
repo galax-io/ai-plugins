@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "demo": {
+      "command": "npx",
+      "env": {
+        "API_KEY": "synthetic-literal"
+      }
+    }
+  }
+}
