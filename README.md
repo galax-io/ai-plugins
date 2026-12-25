@@ -8,6 +8,7 @@
 [![CI](https://github.com/galax-io/ai-plugins/actions/workflows/validate.yml/badge.svg)](https://github.com/galax-io/ai-plugins/actions/workflows/validate.yml)
 ![Node](https://img.shields.io/badge/node-%3E%3D22-brightgreen.svg)
 [![Plugins](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fgalax-io%2Fai-plugins%2Fmain%2F.claude-plugin%2Fmarketplace.json&query=%24.plugins.length&label=plugins&color=informational)](.claude-plugin/marketplace.json)
+[![galaxio-gatling eval](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fgalax-io%2Fgalaxio-evals%2Fmain%2Freports%2Fai-plugins%2Fgalaxio-gatling%2Flatest.json&query=%24.badge.message&label=galaxio-gatling%20eval&color=informational)](https://github.com/galax-io/galaxio-evals/blob/main/reports/ai-plugins/galaxio-gatling/REPORT.md)
 [![Agent Skills](https://img.shields.io/badge/Agent%20Skills-standard-informational.svg)](https://agentskills.io)
 
 Galaxio engineering workflows packaged as portable agent plugins for **Cursor**, **Claude Code** and **Codex**.
@@ -18,9 +19,9 @@ Cursor, Claude Code and Codex manifests from one source file.
 
 ## Plugins
 
-| Plugin                                      | What it does                                                                                                                                                    |
-| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [galaxio-gatling](plugins/galaxio-gatling/) | Gatling JVM performance testing in Galaxio style — Gatling 3.9.x through 3.15.x, Scala/Java/Kotlin on sbt, Maven or Gradle, Picatinny, HTTP/JDBC/JMS/Kafka/AMQP |
+| Plugin                                      | What it does                                                                                                                                                    | Evals                                                                                                                                                                                                            |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [galaxio-gatling](plugins/galaxio-gatling/) | Gatling JVM performance testing in Galaxio style — Gatling 3.9.x through 3.15.x, Scala/Java/Kotlin on sbt, Maven or Gradle, Picatinny, HTTP/JDBC/JMS/Kafka/AMQP | [benchmarks](https://github.com/galax-io/galaxio-evals/tree/main/ai-plugins/suites/galaxio-gatling) · [report](https://github.com/galax-io/galaxio-evals/blob/main/reports/ai-plugins/galaxio-gatling/REPORT.md) |
 
 ## Install
 
