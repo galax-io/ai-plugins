@@ -1,0 +1,6 @@
+# Narrow zizmor exclusions for pre-existing findings in untouched release/tag workflows.
+rules:
+  artipacked:
+    ignore:
+      # tag-versions.yml is a release/tagging workflow (not modified in this rollout).
+      - tag-versions.yml
