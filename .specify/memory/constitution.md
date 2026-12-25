@@ -88,9 +88,14 @@ Rationale: plugins run inside users' agents; anything committed here is public a
   mutation tool exists, and a deliberate-mutant spot check where it does not.
 - A refactoring MUST NOT change a test in the same commit as a behavior change.
 - A new or changed plugin MUST be installed and exercised in at least one agent.
-- Comments MUST be used strictly for documentation (public API docs, docstrings, generated or
-  contract documentation), and say why, not what. They MUST NEVER explain hacks, workarounds,
-  or unclear code — fix the underlying code or design instead.
+- **Documentation-only comments:** Code comments MUST be used strictly for documentation
+  attached to packages or declarations (public API docs, docstrings, generated or contract
+  documentation) and mandatory tool directives (`// Deprecated:`, `//nolint:` with reason,
+  `//go:`, `# shellcheck disable=`, action SHA version pins, or compiler-warning suppressions).
+  Explanatory comments inside function, method, or test bodies — whether explaining what or
+  why, or excusing hacks, workarounds, or unclear code — are FORBIDDEN: fix the underlying
+  code or design so it is self-explanatory. Where code you change holds such a comment, remove
+  it and rework the code it excuses.
 
 Rationale: fail-closed tooling relies on tests proving that every rule rejects the failure it claims to catch before the rule is trusted.
 
@@ -115,4 +120,4 @@ a rename or an API that does not exist breaks them unseen.
 - An exception MUST be recorded in the plan's Complexity Tracking with an owner and a removal date.
 - A plan's Constitution Check names only the principles the change touches.
 
-**Version**: 3.0.0 | **Ratified**: 2026-10-20 | **Last Amended**: 2026-12-23
+**Version**: 3.1.0 | **Ratified**: 2026-10-20 | **Last Amended**: 2026-12-25
