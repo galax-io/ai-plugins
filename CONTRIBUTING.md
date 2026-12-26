@@ -112,7 +112,7 @@ Only source files are allowed under `plugins/`. Binaries and archives are reject
 ## 9. Before opening a PR
 
 ```bash
-npm run check && npm test
+npm run sync && npm run check && npm test
 ```
 
 ```bash
@@ -122,6 +122,24 @@ npm run format:check && npm run lint:md && npm run spell
 ```bash
 claude plugin validate ./plugins/<name> --strict
 ```
+
+The prose gates and the hooks need `npm ci` first. Turn the hooks on once per clone: `brew install lefthook shfmt`,
+then `scripts/install-hooks.sh`; the commit hook runs the jobs of `lefthook.yml`, and CI checks the same.
+
+More commands for work on the checks themselves:
+
+```bash
+npm run check:version-bump                                                              # the release gate, against a base ref
+node --test --test-name-pattern "semver comparison" tests/checks.test.mjs               # one test
+node scripts/check-portability.mjs --root tests/fixtures/invalid-frontmatter            # one check on one fixture tree
+node scripts/tag-versions.mjs <before> <after>                                          # the tags a version change owes
+node evals/run.mjs                                                                      # the behaviour eval; it costs quota
+bash setup-speckit.sh                                                                   # install what is missing of spec-kit
+```
+
+`setup-speckit.sh` installs spec-kit and its extensions into `.specify/` and `.claude/skills/` from pinned tags. Both
+trees are vendored, so the format, lint, spell and link gates skip them, and a broken link there is repaired by bumping
+a pinned tag rather than by editing the file.
 
 Then install the plugin in at least one agent and exercise the skill for real:
 
