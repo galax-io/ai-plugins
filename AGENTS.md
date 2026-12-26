@@ -12,30 +12,6 @@ The principles of this repository are in `.specify/memory/constitution.md`.
 
 Node 22+, ESM `.mjs` scripts on Node built-ins; Markdown skills and JSON manifests; Prettier, markdownlint-cli2 and cspell for the prose.
 
-## Commands
-
-```bash
-# hooks          scripts/install-hooks.sh once per clone (brew install lefthook shfmt), after npm ci; the hook runs lefthook.yml, CI checks the same
-# install        npm ci --no-audit --no-fund
-# sync           npm run sync
-# test           npm run check && npm test
-# release-check  npm run format:check && npm run lint:md && npm run spell
-# release-check  for d in plugins/*/; do claude plugin validate "$d" --strict || exit 1; done
-# version-bump   npm run check:version-bump
-# tag-versions   node scripts/tag-versions.mjs <before> <after>   # the tags a change of a plugin version owes; --push makes them (CI only)
-# one-test       node --test --test-name-pattern "semver comparison" tests/checks.test.mjs
-# one-check      node scripts/check-portability.mjs --root tests/fixtures/invalid-frontmatter
-# speckit        bash setup-speckit.sh
-```
-
-A change is done when the tests above pass and the jobs of `lefthook.yml`, the formatters and linters, find nothing; run them by hand where the hook does not run. The `# release-check` lines are what the release checks besides: run one when the change touches what it checks.
-
-`sync` regenerates the manifests, `check` runs the same generator in `--check` (verify-only) mode plus the portability, link and security checks — all of them, so one run reports every failure — `test` runs the suite against `tests/fixtures/`. All three use Node built-ins only and work on a clean clone with no `npm install`. The prose gates need `npm ci` first, and CI requires them.
-
-`one-check` runs any check against one fixture tree (this is how the suite drives them). `version-bump` is the release gate, comparing against a base ref (CI passes `origin/$GITHUB_BASE_REF`).
-
-`speckit` installs spec-kit and its extensions into `.specify/` and `.claude/skills/` (additive, pinned tags — rerun to add what is missing). Both trees are vendored: upstream owns their prose, so the format, lint, spell and link gates skip them, and a broken link there is repaired by bumping a pinned tag rather than by editing the file.
-
 ## Structure
 
 `plugins/` -> the plugins; `scripts/` -> the generator, checks and release, keeping the single-source promise enforceable; `schemas/` -> JSON Schema of the authored sources; `tests/` -> the suite and its fixtures; `evals/` -> behaviour eval of `gatling-migration`; `docs/plugins-vs-skills.md` -> the primitives and the three dialects.
@@ -95,12 +71,12 @@ The two directions have opposite failure modes, and the grammar in `scripts/lib/
 
 ## Test Model
 
-| Layer   | What it covers                                                                                                     | Run                              |
-| ------- | ------------------------------------------------------------------------------------------------------------------ | -------------------------------- |
-| checks  | the repository itself: manifest drift, portability, links, security                                                | `npm run check`                  |
-| scripts | `scripts/` and `scripts/lib/`, against `tests/fixtures/` and temporary repositories                                | `npm test`                       |
-| prose   | format, Markdown and spelling                                                                                      | the first `# release-check` line |
-| eval    | what an agent does with `gatling-migration`, on the cases of `evals/cases.json`, through live CLIs that cost quota | `node evals/run.mjs`             |
+| Layer   | What it covers                                                                                                     |
+| ------- | ------------------------------------------------------------------------------------------------------------------ |
+| checks  | the repository itself: manifest drift, portability, links, security                                                |
+| scripts | `scripts/` and `scripts/lib/`, against `tests/fixtures/` and temporary repositories                                |
+| prose   | format, Markdown and spelling                                                                                      |
+| eval    | what an agent does with `gatling-migration`, on the cases of `evals/cases.json`, through live CLIs that cost quota |
 
 `tests/fixtures/` holds **deliberately broken** trees — malformed JSON, leaked credentials, non-portable frontmatter. They are inputs to the suite, not marketplace content, and the checks exclude them by path (not by directory name, so a plugin may still ship a directory called `tests`). Tests that mutate a tree copy it to a temp dir first via `copyFixture()`.
 
@@ -152,17 +128,7 @@ publication that did not finish is started again by hand: `release.yml` with the
 
 ## Adding a plugin
 
-Create `plugins/<name>/plugin.meta.json` (see `tests/fixtures/valid/plugins/demo-plugin/plugin.meta.json` for a complete example), write skills under `plugins/<name>/skills/`, then:
-
-```bash
-npm run sync && npm run check && npm test
-```
-
-```bash
-claude plugin validate ./plugins/<name> --strict
-```
-
-Then install in at least one agent and exercise the skill for real, and say which agent it was. `CONTRIBUTING.md` has the per-agent install commands and the full checklist. `docs/plugins-vs-skills.md` is the reference for the primitives and the three dialects.
+Create `plugins/<name>/plugin.meta.json` (see `tests/fixtures/valid/plugins/demo-plugin/plugin.meta.json` for a complete example), write skills under `plugins/<name>/skills/`, regenerate the manifests and pass the checks. Then install in at least one agent and exercise the skill for real, and say which agent it was. `CONTRIBUTING.md` has the commands, the per-agent install and the full checklist. `docs/plugins-vs-skills.md` is the reference for the primitives and the three dialects.
 
 Secrets are never committed. Declare `cursor.variables` (Cursor) or `userConfig` (Claude Code) in `plugin.meta.json` and reference them as `${VAR}`.
 
