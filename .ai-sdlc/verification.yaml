@@ -1,0 +1,5 @@
+image: node:22-bookworm
+install: npm ci --no-audit --no-fund
+verification:
+  # Node's cpSync, which the tests copy fixtures with, cannot write to the TMPDIR the sandbox gives; /tmp it can.
+  test: npm run check && TMPDIR=/tmp npm test
