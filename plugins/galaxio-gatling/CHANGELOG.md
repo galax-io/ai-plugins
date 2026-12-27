@@ -4,6 +4,19 @@ All notable changes to this plugin are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the plugin uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.4.1] - 2026-12-27
+
+### Fixed
+
+- **A JDBC insert written from the skill compiles the first time.** `protocol-jdbc.md` showed
+  `insertInto(<table>, Columns(<cols>))` and did not say that Scala needs
+  `import org.galaxio.gatling.jdbc.actions.actions.Columns`, so the first build failed with
+  `not found: value Columns`. The import is named now, and so is the form of the Java facade, which
+  takes the column names as plain strings and has no `Columns`.
+- **Two more first-build failures of a Scala JDBC test are closed.** A simulation needs its own
+  `org.galaxio.gatling.jdbc.Predef._` for `.protocols(jdbcProtocol)` to compile, and a CSV column
+  bound to a numeric database column is converted with `transform`. Neither was stated.
+
 ## [2.4.0] - 2026-08-18
 
 The version-reading rules had two homes. `gatling-versions` was given them when it was created,

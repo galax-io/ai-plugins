@@ -14,6 +14,8 @@ The plugin speaks JDBC; it does not ship a database driver. Put one on the runti
 
 Built from `DB`, and it belongs in the shared protocol holder, never in a case. The builder chain is `url` → `username` → `password` → pool settings; outside Scala it is `DB()` and ends with `.protocolBuilder()`. Every connection value comes from config, never a literal.
 
+In Scala, a simulation that calls `.protocols(jdbcProtocol)` imports `org.galaxio.gatling.jdbc.Predef._` itself, even when the holder already does: the import brings the conversion to Gatling's `Protocol`, and without it the build fails with `overloaded method protocols with alternatives`.
+
 | Setting                  | Default             | Meaning                                 |
 | ------------------------ | ------------------- | --------------------------------------- |
 | `maximumPoolSize`        | 10                  | Connections in the HikariCP pool        |
@@ -36,6 +38,13 @@ A case is `jdbc(<name>)` followed by one operation and its checks:
 | `batch`                         | `batch(<insert>, <insert>, …)`                                | many inserts in one round trip   |
 | `call` + `params` + `outParams` | `outParams(name → java.sql.Types.INTEGER)`                    | a stored procedure               |
 
+In Scala, `Columns` needs an import of its own. `org.galaxio.gatling.jdbc.Predef._` does not bring it, and without it the build fails with `not found: value Columns`:
+
+```scala
+import org.galaxio.gatling.jdbc.Predef._
+import org.galaxio.gatling.jdbc.actions.actions.Columns
+```
+
 Take the table and column names from the schema, not from an example — a query against a column that does not exist fails at run time with a driver error rather than anything Gatling explains.
 
 ## Checks
@@ -44,13 +53,22 @@ Take the table and column names from the schema, not from an example — a query
 
 ## Where The Languages Differ
 
-- **`params` takes a map** outside Scala, where it takes tuple pairs.
+- **`params` and `values` take a map** outside Scala, where they take tuple pairs.
+- **`insertInto` takes the column names as plain strings** outside Scala — `insertInto(<table>, <col>, <col>)` — so there is no `Columns` to import.
 - **`simpleCheck` takes an enum** outside Scala — `simpleCheckType.NonEmpty` — because a Scala function literal does not cross the facade. `allResults` becomes `allResults()`.
 - **A case is a `ChainBuilder`** in the facade, so it is wrapped in `exec(...)` like any other action. In Scala the DSL does that for you.
 
 ## Parameter Binding
 
 Session values go through `queryP` plus `params`, so that session data is never concatenated into SQL. This holds on every pin. From plugin `1.5.0` it is also enforced: a `where(...)` clause **rejects Gatling expression language**, so code that interpolated `#{}` into a `where` clause fails and must be rewritten as a parameterized query.
+
+A value is bound by its runtime type, and a CSV feeder yields only strings, which PostgreSQL rejects for a numeric column. Convert such a column in the feeder with `transform`, not `convert`, which 3.11.x and later do not have:
+
+```scala
+val orders = csv("orders.csv").transform {
+  case ("amount", value) => value.toDouble
+}.circular
+```
 
 ## Behavior Changes In 1.5.0
 
