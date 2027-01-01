@@ -136,7 +136,8 @@ function checkSkill(root, skillsDir, skillName, reporter) {
     reporter.error(rel, `frontmatter line ${line} (${reason}) is not portable: ${text}`);
   }
 
-  for (const { line, key, reason } of parsed.invalid) {
+  for (const { line, key, reason, fatal } of parsed.invalid) {
+    if (!fatal && !PORTABLE_KEYS.has(key)) continue;
     reporter.error(rel, `frontmatter line ${line}: ${reason}. Quote it: ${key}: '...'`);
   }
 

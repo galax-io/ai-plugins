@@ -35,10 +35,7 @@ const UNESCAPE = {
   L: '\u2028', P: '\u2029',
 };
 
-// Indicators no plain scalar may open with, split by what a parser then does —
-// one message cannot be true of all three. `-`, `?` and `:` count only when
-// whitespace follows: `- x` starts a sequence, `-x` is a string. A bare `|`/`>`
-// never reaches here; that is a block scalar, reported as unsupported.
+/** Indicators no plain scalar may open with, split by what a parser then does. */
 const FATAL_FIRST = /^(?:[*%@`|>]|[-?:](?=\s|$))/;
 
 /** Parses, but into something that is not the text on the line. */
@@ -49,6 +46,27 @@ const READS_AS = {
   '&': 'an anchor, which is stripped from the value',
   '!': 'a tag: yaml strips it and js-yaml rejects the block',
 };
+
+/** Unquoted plain scalars that YAML 1.1 or 1.2 parsers decode as non-string values. */
+const IMPLICIT_SCALARS = [
+  [/^(?:~|null|Null|NULL)$/, 'an unquoted value reads as null, not as text'],
+  [
+    /^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|true|True|TRUE|false|False|FALSE|on|On|ON|off|Off|OFF)$/,
+    'an unquoted value reads as a boolean, not as text',
+  ],
+  [
+    /^(?:0o[0-7]+|[-+]?(?:0b[0-1_]+|0x[0-9a-fA-F_]+|[0-9][0-9_]*(?::[0-5]?[0-9])*))$/,
+    'an unquoted value reads as a number, not as text',
+  ],
+  [
+    /^(?:[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN)|[-+]?(?:[0-9][0-9_]*)?\.[0-9_]*(?:[eE][-+]?[0-9]+)?|[-+]?[0-9][0-9_]*[eE][-+]?[0-9]+|[-+]?[0-9][0-9_]*(?::[0-5]?[0-9])+\.[0-9_]*)$/,
+    'an unquoted value reads as a number, not as text',
+  ],
+  [
+    /^[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}(?:(?:[Tt]|[ \t]+)[0-9]{1,2}:[0-9]{1,2}:[0-9]{1,2}(?:\.[0-9]*)?(?:[ \t]*(?:Z|[-+][012]?[0-9](?::[0-9]{2})?))?)?$/,
+    'an unquoted value reads as a date, not as text',
+  ],
+];
 
 // `yaml` throws, `js-yaml` keeps the text. Reported rather than excused: a gate
 // asking whether a skill loads in all three agents has to reject what any
@@ -121,8 +139,6 @@ function readScalar(value) {
     const found = scan.exec(value);
     if (!found) return fatal(`the ${quote}-quoted value is never closed`);
     if (!AFTER_QUOTED.test(value.slice(found[0].length))) {
-      // Where the fix for a colon lands when the value also holds an apostrophe:
-      // YAML closes the string at that apostrophe and chokes on the remainder.
       return fatal(`text follows the closing ${quote}, so the value ends early`);
     }
     if (quote === '"' && !DQ_ESCAPED.test(found[0])) {
@@ -140,16 +156,17 @@ function readScalar(value) {
 
   const [disputed] = DISPUTED_FIRST.exec(value) ?? [];
   if (disputed) {
-    // yaml throws where js-yaml keeps the text, so at least one agent loads nothing.
     return fatal(
       `an unquoted value cannot start with "${disputed}" — yaml rejects it and js-yaml keeps it, so what loads depends on the agent, and`,
     );
   }
 
-  // Mid-value ": " is the mapping indicator, and a trailing ":" opens a nested map.
   if (/:(\s|$)/.test(value)) return fatal('an unquoted value cannot contain ": "');
-  // Parses, but " #" opens a comment: the value silently loses its tail.
   if (/\s#/.test(value)) return lossy('" #" opens a comment, so the value is cut off there');
+
+  for (const [pattern, reason] of IMPLICIT_SCALARS) {
+    if (pattern.test(value)) return lossy(reason);
+  }
 
   return { text: value };
 }
