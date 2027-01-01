@@ -1522,10 +1522,83 @@ const REJECTED = [
   ['[Read, Grep]', /reads as a list/], // legal YAML, but not a string
   ['[Read, Grep', /reads as a list/],
   ['{tier: pro}', /reads as a map/],
-  ['#1 choice for load tests', /reads as a comment/], // parsers read null
+  ['#1 choice for load tests', /reads as a comment/],
   ['&anchor Use when an anchor opens it', /reads as an anchor/],
   ['!tag Use when a tag opens the value', /reads as a tag/],
-  [', Use when a comma opens the value', /depends on the agent/], // yaml throws, js-yaml keeps
+  [', Use when a comma opens the value', /depends on the agent/],
+  ['true', /reads as a boolean/],
+  ['True', /reads as a boolean/],
+  ['TRUE', /reads as a boolean/],
+  ['false', /reads as a boolean/],
+  ['False', /reads as a boolean/],
+  ['FALSE', /reads as a boolean/],
+  ['yes', /reads as a boolean/],
+  ['Yes', /reads as a boolean/],
+  ['YES', /reads as a boolean/],
+  ['no', /reads as a boolean/],
+  ['No', /reads as a boolean/],
+  ['NO', /reads as a boolean/],
+  ['y', /reads as a boolean/],
+  ['Y', /reads as a boolean/],
+  ['n', /reads as a boolean/],
+  ['N', /reads as a boolean/],
+  ['on', /reads as a boolean/],
+  ['On', /reads as a boolean/],
+  ['ON', /reads as a boolean/],
+  ['off', /reads as a boolean/],
+  ['Off', /reads as a boolean/],
+  ['OFF', /reads as a boolean/],
+  ['null', /reads as null/],
+  ['Null', /reads as null/],
+  ['NULL', /reads as null/],
+  ['~', /reads as null/],
+  ['0', /reads as a number/],
+  ['123', /reads as a number/],
+  ['-42', /reads as a number/],
+  ['+42', /reads as a number/],
+  ['0x1a', /reads as a number/],
+  ['-0x1a', /reads as a number/],
+  ['+0x1a', /reads as a number/],
+  ['0o17', /reads as a number/],
+  ['017', /reads as a number/],
+  ['0b101', /reads as a number/],
+  ['1_000', /reads as a number/],
+  ['3:15', /reads as a number/],
+  ['12:30:45', /reads as a number/],
+  ['1.5', /reads as a number/],
+  ['-1.5', /reads as a number/],
+  ['.5', /reads as a number/],
+  ['1.', /reads as a number/],
+  ['1_000.5', /reads as a number/],
+  ['1e5', /reads as a number/],
+  ['1.5e-5', /reads as a number/],
+  ['.inf', /reads as a number/],
+  ['-.inf', /reads as a number/],
+  ['+.Inf', /reads as a number/],
+  ['.INF', /reads as a number/],
+  ['.nan', /reads as a number/],
+  ['.NaN', /reads as a number/],
+  ['.NAN', /reads as a number/],
+  ['2024-01-01', /reads as a date/],
+  ['2024-1-1', /reads as a date/],
+  ['2024-01-01T00:00:00Z', /reads as a date/],
+  ['2024-01-01 00:00:00', /reads as a date/],
+  ['2024-01-01T00:00:00+02:00', /reads as a date/],
+  ['2024-01-01T00:00:00.123Z', /reads as a date/],
+];
+
+const IMPLICIT_BY_KEY = [
+  ['name', 'true'],
+  ['description', 'Yes'],
+  ['name', '123'],
+  ['description', '2024-01-01'],
+  ['name', 'null'],
+  ['name', '~'],
+  ['name', '3.14'],
+  ['name', '0x1a'],
+  ['description', '1_000'],
+  ['description', '.inf'],
+  ['description', '2024-01-01T00:00:00Z'],
 ];
 
 const ACCEPTED = [
@@ -1542,6 +1615,22 @@ const ACCEPTED = [
   '-leading dash without a space is a plain string',
   '?leading question mark without a space is too',
   'Use when a colon:without a space is fine',
+  "'true'",
+  "'Yes'",
+  "'123'",
+  "'2024-01-01'",
+  "'null'",
+  "'~'",
+  "'3.14'",
+  'my-skill',
+  'yes-no',
+  'true-story',
+  'on-demand',
+  'null-safe',
+  'v1.2.3',
+  '2024-01',
+  '12:60',
+  '123-abc',
 ];
 
 test('frontmatter parser flags every value YAML would not read as written', () => {
@@ -1580,19 +1669,32 @@ test('a rejected block is not measured, and a rejected value costs only its own 
     return runScript('check-portability.mjs', root).output;
   };
 
-  // Fatal: a parser drops the block, so every field in it is gone. Reporting the
-  // 1100-char description on top would be measuring text no agent ever sees.
   const long = `A${'x'.repeat(1100)}`;
   const fatal = skill(`name: broken: name\ndescription: ${long}`);
   assert.match(fatal, /an unquoted value cannot contain ": "/);
   assert.doesNotMatch(fatal, /keep it under/, 'a dropped block must not be measured');
 
-  // Lossy: the block parses, so a bad description costs the description only —
-  // the name still has to match its directory.
   const lossy = skill('name: wrong-name\ndescription: #1 choice');
   assert.match(lossy, /reads as a comment/);
   assert.match(lossy, /does not match directory "demo-skill"/, 'the readable key is still checked');
   assert.doesNotMatch(lossy, /capital letter/, 'the unreadable key is not measured');
+
+  const implicit = skill('name: true\ndescription: Yes');
+  assert.match(implicit, /frontmatter line 2: an unquoted value reads as a boolean, not as text\. Quote it: name: '\.\.\.'/);
+  assert.match(implicit, /frontmatter line 3: an unquoted value reads as a boolean, not as text\. Quote it: description: '\.\.\.'/);
+  assert.doesNotMatch(implicit, /does not match directory/);
+
+  const nonPortableBool = skill('name: demo-skill\ndescription: Valid.\ndisable-model-invocation: true');
+  assert.match(
+    nonPortableBool,
+    /frontmatter key "disable-model-invocation" is understood by Claude Code and Cursor only — move it to a sidecar/,
+  );
+  assert.doesNotMatch(nonPortableBool, /Quote it: disable-model-invocation:/);
+  assert.doesNotMatch(nonPortableBool, /reads as a boolean/);
+
+  const nonPortableFatal = skill('name: demo-skill\ndescription: Valid.\ndisable-model-invocation: bad: value');
+  assert.match(nonPortableFatal, /frontmatter line 4: an unquoted value cannot contain ": "/);
+  assert.match(nonPortableFatal, /Quote it: disable-model-invocation: '\.\.\.'/);
 });
 
 test('frontmatter parser reports a repeated key instead of letting the last one win', () => {
@@ -1605,69 +1707,104 @@ test('frontmatter parser reports a repeated key instead of letting the last one 
   assert.match(parsed.invalid[0].reason, /"name" is set twice/);
 });
 
+function sameScalar(actual, expected) {
+  if (actual instanceof Date || expected instanceof Date) {
+    return (
+      actual instanceof Date && expected instanceof Date && actual.getTime() === expected.getTime()
+    );
+  }
+  if (typeof actual !== typeof expected) return false;
+  if (typeof actual === 'number' && Number.isNaN(actual) && Number.isNaN(expected)) return true;
+  return actual === expected;
+}
+
 /**
  * The claim `scripts/lib/frontmatter.mjs` makes is that it reads a value the way
  * a YAML parser does. Here that is checked rather than asserted: every case in
- * the corpus is read by both real parsers, and the reader has to flag exactly
- * the values where at least one of them disagrees with what it recorded.
+ * the corpus is read by all four parser modes (`yaml` 1.1/1.2 and `js-yaml`
+ * 1.1/1.2), and the reader has to flag exactly the values where at least one of
+ * them disagrees with what it recorded.
  *
  * Skipped when the packages are absent — the `manifests` CI job runs with no
  * `npm install` on purpose, so this runs in the `prose` job, which installs.
  */
 test('every rule agrees with yaml and js-yaml, in both directions', async (t) => {
-  // Both ship as ESM with named exports and as CJS behind a default; taking
-  // whichever is present keeps a wrong guess from reading as a disagreement.
-  // yaml goes through parseDocument on purpose: `parse` with `logLevel:
-  // 'silent'` swallows the very errors this test exists to observe, and without
-  // it an unknown tag prints a warning on every run. Errors are the signal;
-  // warnings are not.
   const parsers = [];
-  for (const [name, method, wrap] of [
+  for (const [name, loadParsers] of [
     [
       'yaml',
-      'parseDocument',
-      (parseDocument) => (text) => {
-        const doc = parseDocument(text);
-        if (doc.errors.length > 0) throw doc.errors[0];
-        return doc.toJS();
+      (module) => {
+        const parseDocument = module.parseDocument ?? module.default?.parseDocument;
+        assert.equal(typeof parseDocument, 'function', 'yaml exposes no parseDocument()');
+        const make = (options) => (text) => {
+          const doc = parseDocument(text, options);
+          if (doc.errors.length > 0) throw doc.errors[0];
+          return doc.toJS();
+        };
+        return [
+          ['yaml (1.2)', make(undefined)],
+          ['yaml (1.1)', make({ schema: 'yaml-1.1' })],
+        ];
       },
     ],
-    ['js-yaml', 'load', (load) => (text) => load(text)],
+    [
+      'js-yaml',
+      (module) => {
+        const load = module.load ?? module.default?.load;
+        const yaml11Schema = module.YAML11_SCHEMA ?? module.default?.YAML11_SCHEMA;
+        assert.equal(typeof load, 'function', 'js-yaml exposes no load()');
+        assert.ok(yaml11Schema, 'js-yaml exposes no YAML11_SCHEMA');
+        return [
+          ['js-yaml (1.2)', (text) => load(text)],
+          ['js-yaml (1.1)', (text) => load(text, { schema: yaml11Schema })],
+        ];
+      },
+    ],
   ]) {
     try {
       const module = await import(name);
-      const fn = module[method] ?? module.default?.[method];
-      assert.equal(typeof fn, 'function', `${name} exposes no ${method}()`);
-      parsers.push([name, wrap(fn)]);
+      parsers.push(...loadParsers(module));
     } catch (error) {
       if (error?.code !== 'ERR_MODULE_NOT_FOUND') throw error;
     }
   }
 
-  if (parsers.length < 2) {
+  if (parsers.length < 4) {
     return t.skip('yaml and js-yaml are not installed; run npm ci to check against them');
   }
 
   const THREW = Symbol('threw');
-  for (const value of [...REJECTED.map(([v]) => v), ...ACCEPTED]) {
-    const parsed = parseFrontmatter(['---', `description: ${value}`, '---'].join('\n'));
-    const recorded = parsed.fields.description;
+  const corpus = [
+    ...REJECTED.map(([value]) => ['description', value]),
+    ...IMPLICIT_BY_KEY,
+    ...ACCEPTED.map((value) => ['description', value]),
+  ];
+  for (const [key, value] of corpus) {
+    const parsed = parseFrontmatter(['---', `${key}: ${value}`, '---'].join('\n'));
+    const recorded = parsed.fields[key];
 
     const disagreed = parsers.filter(([, parse]) => {
       let read;
       try {
-        read = parse(`description: ${value}\n`)?.description;
+        read = parse(`${key}: ${value}\n`)?.[key];
       } catch {
         read = THREW;
       }
-      return read !== recorded;
+      return !sameScalar(read, recorded);
     });
 
     if (disagreed.length === 0) {
-      assert.deepEqual(parsed.invalid, [], `both parsers read ${value} as recorded, but it is flagged`);
+      assert.deepEqual(
+        parsed.invalid,
+        [],
+        `all parsers read ${key}: ${value} as recorded, but it is flagged`,
+      );
     } else {
       const names = disagreed.map(([name]) => name).join(' and ');
-      assert.ok(parsed.invalid.length > 0, `${names} disagree(s) about ${value}, but it is accepted`);
+      assert.ok(
+        parsed.invalid.length > 0,
+        `${names} disagree(s) about ${key}: ${value}, but it is accepted`,
+      );
     }
   }
 });
