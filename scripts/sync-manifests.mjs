@@ -12,7 +12,7 @@
  */
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { validate } from './lib/schema.mjs';
+import { loadSchema, validate } from './lib/schema.mjs';
 import {
   PACKAGE_ROOT,
   Reporter,
@@ -126,14 +126,6 @@ function loadMeta(root, file, schemaFile, reporter) {
   }
   for (const message of validate(loadSchema(schemaFile), meta)) reporter.error(rel, message);
   return meta;
-}
-
-const schemaCache = new Map();
-
-/** Schemas are repo constants; reading and parsing them once per plugin is pure waste. */
-function loadSchema(file) {
-  if (!schemaCache.has(file)) schemaCache.set(file, readJson(file));
-  return schemaCache.get(file);
 }
 
 function checkMarketplaceName(name, reporter) {

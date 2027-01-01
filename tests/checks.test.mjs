@@ -16,7 +16,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { compareSemver } from '../scripts/lib/semver.mjs';
 import { parseFrontmatter } from '../scripts/lib/frontmatter.mjs';
-import { validate } from '../scripts/lib/schema.mjs';
+import { assertSupportedSchema, loadSchema, validate } from '../scripts/lib/schema.mjs';
 import { linkPathVariants, linkTargets, stripNonProse } from '../scripts/lib/markdown.mjs';
 import { findSecrets, looksLikeCredential } from '../scripts/lib/secrets.mjs';
 
@@ -1391,6 +1391,131 @@ test('an unimplemented schema keyword throws instead of passing silently', () =>
     () => validate({ type: 'object', properties: { a: { anyOf: [] } } }, { a: 1 }),
     /does not implement/,
   );
+  assert.throws(
+    () => validate({ type: 'object', properties: { count: { type: 'number', minimum: 1 } } }, {}),
+    /schema at count uses "minimum".*does not implement/,
+  );
+  assert.throws(
+    () =>
+      validate(
+        { type: 'object', properties: { counts: { type: 'array', items: { minimum: 1 } } } },
+        { counts: [] },
+      ),
+    /schema at counts\[\] uses "minimum".*does not implement/,
+  );
+  assert.throws(
+    () =>
+      validate(
+        { type: 'object', properties: { counts: { type: 'array', items: { minimum: 1 } } } },
+        {},
+      ),
+    /schema at counts\[\] uses "minimum".*does not implement/,
+  );
+  assert.throws(
+    () =>
+      validate(
+        {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: { nested: { type: 'array', items: { minimum: 0 } } },
+          },
+        },
+        [],
+      ),
+    /schema at \[\]\.nested\[\] uses "minimum".*does not implement/,
+  );
+});
+
+test('assertSupportedSchema rejects non-object schemas, non-boolean additionalProperties, and never caches failures', () => {
+  const valid = {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      count: { type: 'number' },
+      flags: { type: 'array', items: false },
+    },
+  };
+  assert.doesNotThrow(() => assertSupportedSchema(valid));
+  assert.doesNotThrow(() => assertSupportedSchema(valid));
+
+  assert.throws(() => assertSupportedSchema(null), /schema at \(root\) must be an object/);
+  assert.throws(() => assertSupportedSchema([]), /schema at \(root\) must be an object/);
+  assert.throws(
+    () => assertSupportedSchema({ type: 'object', properties: { bad: true } }),
+    /schema at bad must be an object/,
+  );
+  assert.throws(
+    () => assertSupportedSchema({ type: 'object', additionalProperties: { type: 'string' } }),
+    /schema at \(root\) uses non-boolean "additionalProperties"/,
+  );
+  assert.throws(
+    () =>
+      assertSupportedSchema({
+        type: 'object',
+        properties: { meta: { type: 'object', additionalProperties: { minimum: 1 } } },
+      }),
+    /schema at meta uses non-boolean "additionalProperties"/,
+  );
+
+  const invalid = { type: 'object', properties: { count: { minimum: 1 } } };
+  assert.throws(() => assertSupportedSchema(invalid), /schema at count uses "minimum"/);
+  assert.throws(() => assertSupportedSchema(invalid), /schema at count uses "minimum"/);
+});
+
+test('sync-manifests runs when invoked through a symlinked path', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'gpk-'));
+  test.after(() => rmSync(dir, { recursive: true, force: true }));
+  const linkedScript = path.join(dir, 'sync-manifests.mjs');
+  symlinkSync(path.join(SCRIPTS, 'sync-manifests.mjs'), linkedScript);
+
+  assert.throws(
+    () =>
+      execFileSync('node', [linkedScript, '--root', fixture('invalid-meta'), '--check'], {
+        encoding: 'utf8',
+      }),
+    (error) =>
+      error.status === 1 &&
+      /plugins\/broken-plugin\/plugin\.meta\.json/.test(`${error.stdout ?? ''}${error.stderr ?? ''}`),
+  );
+});
+
+test('loadSchema rejects unimplemented keywords before validation and caches valid schemas', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'gpk-'));
+  test.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const optionalPropSchema = path.join(dir, 'optional.schema.json');
+  writeFileSync(
+    optionalPropSchema,
+    JSON.stringify({ type: 'object', properties: { count: { type: 'number', minimum: 1 } } }),
+  );
+  assert.throws(
+    () => loadSchema(optionalPropSchema),
+    /schema at count uses "minimum".*does not implement/,
+  );
+  assert.throws(
+    () => loadSchema(optionalPropSchema),
+    /schema at count uses "minimum".*does not implement/,
+  );
+
+  const itemsSchema = path.join(dir, 'items.schema.json');
+  writeFileSync(
+    itemsSchema,
+    JSON.stringify({ type: 'object', properties: { counts: { type: 'array', items: { minimum: 1 } } } }),
+  );
+  assert.throws(
+    () => loadSchema(itemsSchema),
+    /schema at counts\[\] uses "minimum".*does not implement/,
+  );
+
+  const validSchema = path.join(dir, 'valid.schema.json');
+  writeFileSync(
+    validSchema,
+    JSON.stringify({ type: 'object', properties: { count: { type: 'number' } } }),
+  );
+  const first = loadSchema(validSchema);
+  rmSync(validSchema);
+  assert.equal(loadSchema(validSchema), first);
 });
 
 test('semver comparison follows precedence rules for prereleases', () => {

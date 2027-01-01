@@ -4,9 +4,12 @@
  * Deliberately small: `npm run check` must work on a clean clone with no install
  * step. The dangerous failure mode for a subset validator is silence — a keyword
  * it does not implement would read as "constraint satisfied" forever. So the
- * supported set is explicit, and anything outside it throws at validation time
- * rather than passing quietly. Widening the schema means widening this file.
+ * supported set is explicit, and anything outside it throws at load or
+ * validation time rather than passing quietly. Widening the schema means
+ * widening this file.
  */
+
+import { readJson } from './util.mjs';
 
 const SUPPORTED = new Set([
   '$schema',
@@ -42,9 +45,24 @@ function matchesType(value, expected) {
   return actual === expected;
 }
 
-export function validate(schema, data, pointer = '') {
-  const errors = [];
+const checkedSchemas = new WeakSet();
+const schemaCache = new Map();
+
+function isSchemaObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/**
+ * Walks the root schema, every property schema, and object `items` schemas once
+ * to reject non-object schemas, non-boolean `additionalProperties`, and
+ * unimplemented keywords even when input data never reaches them.
+ */
+export function assertSupportedSchema(schema, pointer = '') {
   const at = pointer || '(root)';
+  if (!isSchemaObject(schema)) {
+    throw new Error(`schema at ${at} must be an object`);
+  }
+  if (checkedSchemas.has(schema)) return;
 
   for (const keyword of Object.keys(schema)) {
     if (!SUPPORTED.has(keyword)) {
@@ -53,6 +71,43 @@ export function validate(schema, data, pointer = '') {
       );
     }
   }
+
+  if (
+    schema.additionalProperties !== undefined &&
+    typeof schema.additionalProperties !== 'boolean'
+  ) {
+    throw new Error(
+      `schema at ${at} uses non-boolean "additionalProperties", which scripts/lib/schema.mjs does not implement — use true or false`,
+    );
+  }
+
+  if (isSchemaObject(schema.items)) {
+    assertSupportedSchema(schema.items, `${pointer}[]`);
+  }
+
+  if (isSchemaObject(schema.properties)) {
+    for (const [key, subSchema] of Object.entries(schema.properties)) {
+      assertSupportedSchema(subSchema, pointer ? `${pointer}.${key}` : key);
+    }
+  }
+
+  checkedSchemas.add(schema);
+}
+
+/** Loads, parses, checks for supported keywords, and caches a schema file by path. */
+export function loadSchema(file) {
+  if (!schemaCache.has(file)) {
+    const schema = readJson(file);
+    assertSupportedSchema(schema);
+    schemaCache.set(file, schema);
+  }
+  return schemaCache.get(file);
+}
+
+export function validate(schema, data, pointer = '') {
+  assertSupportedSchema(schema, pointer);
+  const errors = [];
+  const at = pointer || '(root)';
 
   if (schema.type !== undefined) {
     const expected = Array.isArray(schema.type) ? schema.type : [schema.type];
