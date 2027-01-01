@@ -26,11 +26,11 @@ Authored build inputs only — a recursive walk of `project/` picks up sbt's sta
 
 ## Then Read One File
 
-| Question                                                                                  | Read                                                               |
-| ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| Gatling, Scala, Java, or a build plugin                                                   | [references/gatling-lines.md](references/gatling-lines.md)         |
-| `gatling-picatinny`, `gatling-jdbc-plugin`, `gatling-kafka-plugin`, `gatling-amqp-plugin` | [references/galaxio-artifacts.md](references/galaxio-artifacts.md) |
-| What is published right now                                                               | [references/version-lookup.md](references/version-lookup.md)       |
+| Question                                                                                                                | Read                                                               |
+| ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| Gatling, Scala, Java, or a build plugin                                                                                 | [references/gatling-lines.md](references/gatling-lines.md)         |
+| `gatling-picatinny`, `gatling-jdbc-plugin`, `gatling-kafka-plugin`, `gatling-amqp-plugin`, `sbt-schema-registry-plugin` | [references/galaxio-artifacts.md](references/galaxio-artifacts.md) |
+| What is published right now                                                                                             | [references/version-lookup.md](references/version-lookup.md)       |
 
 A project with no `org.galaxio` never needs the second.
 

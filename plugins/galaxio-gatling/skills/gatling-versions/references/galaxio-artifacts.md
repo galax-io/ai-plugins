@@ -37,3 +37,12 @@ curl -s https://repo1.maven.org/maven2/org/galaxio/gatling-picatinny_2.13/1.12.0
 ```
 
 Swap in `gatling-jdbc-plugin_2.13`, `gatling-kafka-plugin_2.13`, `gatling-amqp-plugin_2.13`. Take the newest release **whose POM names the project's line**, never the newest outright.
+
+## Build Plugin: `sbt-schema-registry-plugin`
+
+`org.galaxio:sbt-schema-registry-plugin` is an sbt build plugin, not a Gatling-line dependency:
+
+| Line     | sbt versions | Artifact                                                                                                     | Notes                                                                                                                        |
+| -------- | ------------ | ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| `1.x`    | sbt 1 and 2  | `sbt-schema-registry-plugin_2.12_1.0` (sbt 1), `sbt-schema-registry-plugin_sbt2_3` (`1.8.0`–`1.13.0`, sbt 2) | Keep sbt 1 builds here; docs live on `release/1.*`.                                                                          |
+| `2.0.0`+ | sbt 2.0.0+   | `sbt-schema-registry-plugin_sbt2_3`                                                                          | Requires Java 17+; see [build-sbt-scala.md](../../gatling-build/references/build-sbt-scala.md#schema-registry-plugin-sbt-2). |

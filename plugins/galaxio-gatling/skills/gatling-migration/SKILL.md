@@ -61,7 +61,7 @@ Rows apply from their line upwards and nothing stops: 3.11.x → 3.13.x applies 
 - Below the 3.13 entry the plugin stops passing `--add-opens=java.base/java.lang=ALL-UNNAMED` and the run dies on `IllegalAccessException: module java.base does not open java.lang`. On 3.11 that flag is unnecessary, which is why the row has no floor — `gatling-maven-plugin 3.9.0` and `gatling-sbt 3.2.2` each run a 3.11.5 project. The bottom is lower and elsewhere: `gatling-maven-plugin 3.1.2` and below try to compile the simulations themselves and die on `ClassNotFoundException: io.gatling.compiler.ZincCompiler`, which Maven reports as `Simulations compilation failed`.
 - Below `gatling-gradle 3.14.3.1` on **Gradle 9** the symptom is different — `Could not get unknown property 'reportsDir'` when `gatlingRun` is realized, while `gatlingClasses` still compiles. That floor is on the plugin, not on Gatling.
 - `gatling-maven-plugin` sets no Maven-binary floor — `4.21.10`, which asks for `3.9.16` in its descriptor, runs on Maven `3.3.9`. Another plugin can: `maven-compiler-plugin 3.15.0` declares `<prerequisites>` and Maven refuses it below `3.6.3`.
-- sbt 1.x only — `gatling-sbt` is published as `gatling-sbt_2.12_1.0` and nothing else.
+- sbt 1 uses `gatling-sbt_2.12_1.0`; sbt 2 (`2.0.0+`) requires `gatling-sbt 4.19.0+` (`gatling-sbt_sbt2_3`) and compiles simulations with `sbt "Test / compile"`.
 - `--simulation` arrives with the 3.11 plugin; 3.9.x `gatlingRun` takes no options.
 
 Top of an open range:
@@ -69,6 +69,7 @@ Top of an open range:
 ```bash
 curl -s https://repo1.maven.org/maven2/io/gatling/gatling-maven-plugin/maven-metadata.xml
 curl -s https://repo1.maven.org/maven2/io/gatling/gatling-sbt_2.12_1.0/maven-metadata.xml
+curl -s https://repo1.maven.org/maven2/io/gatling/gatling-sbt_sbt2_3/maven-metadata.xml
 curl -s https://plugins.gradle.org/m2/io/gatling/gradle/io.gatling.gradle.gradle.plugin/maven-metadata.xml
 ```
 

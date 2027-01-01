@@ -9,7 +9,7 @@ metadata:
     galaxio.io/uses.gatling-kafka-plugin: "docs: galaxio-gatling plugin teaches agents the Kafka protocol"
     galaxio.io/uses.gatling-jdbc-plugin: "docs: galaxio-gatling plugin teaches agents the JDBC protocol"
     galaxio.io/uses.gatling-amqp-plugin: "docs: galaxio-gatling plugin teaches agents the AMQP protocol"
-    galaxio.io/plans.sbt-schema-registry-plugin: "docs: skills for Schema Registry in Kafka projects"
+    galaxio.io/uses.sbt-schema-registry-plugin: "docs: skills for Schema Registry in Kafka projects"
     galaxio.io/uses.galaxio-cli: "api: skill evals render their projects with the CLI"
     galaxio.io/uses.galaxio-template-registry: "template: skill evals take their templates from the registry"
     galaxio.io/plans.templates-gatling: "docs: skills follow the project layout of the templates"
@@ -29,4 +29,5 @@ spec:
     - component:default/gatling-kafka-plugin
     - component:default/gatling-jdbc-plugin
     - component:default/gatling-amqp-plugin
+    - component:default/sbt-schema-registry-plugin
     - component:default/spec-kit-galaxio-bootstrap
