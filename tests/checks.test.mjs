@@ -1158,6 +1158,100 @@ test('the link grammar sees every destination a reachable file can be named by',
   assert.deepEqual(linkTargets('[a](https://example.org) [b](#anchor)'), [], 'external and anchor');
 });
 
+test('the link grammar skips any RFC 3986 scheme, protocol-relative URL, or anchor while keeping absolute paths', () => {
+  assert.deepEqual(
+    linkTargets(
+      [
+        '[a](ftp://h/f)',
+        '[b](//cdn.example.com/a.png)',
+        '[c](HTTPS://example.org/x)',
+        '[d](custom+v1.0-scheme:opaque)',
+        '[e](mailto:a@example.org)',
+        '[f](#section)',
+        '[g](/abs/path.md)',
+        '[h](references/guide.md#section)',
+      ].join(' '),
+    ),
+    ['/abs/path.md', 'references/guide.md#section'],
+  );
+  assert.deepEqual(linkTargets('<img src="//cdn.example.com/a.png"><a href="ftp://h/f">f</a>'), []);
+});
+
+test('the link grammar parses balanced parentheses, titles, nested images, and bracketed destinations', () => {
+  assert.deepEqual(linkTargets('[a](notes(1).md)'), ['notes(1).md']);
+  assert.deepEqual(linkTargets('[a](foo(a)(b).md)'), ['foo(a)(b).md']);
+  assert.deepEqual(linkTargets('[a](foo(a(b)).md)'), ['foo(a(b)).md']);
+  assert.deepEqual(linkTargets('[a](notes(1).md "Double")'), ['notes(1).md']);
+  assert.deepEqual(linkTargets("[a](notes(1).md 'Single')"), ['notes(1).md']);
+  assert.deepEqual(linkTargets('[a](notes(1).md (Paren title))'), ['notes(1).md']);
+  assert.deepEqual(linkTargets('[a](<references/with space(1).md> "Title")'), [
+    'references/with space(1).md',
+  ]);
+  assert.deepEqual(linkTargets('[![thumb](assets/thumb(1).png)](references/linked(2).md)'), [
+    'assets/thumb(1).png',
+    'references/linked(2).md',
+  ]);
+  assert.deepEqual(linkTargets('(see [a](notes(1).md))'), ['notes(1).md']);
+});
+
+test('the link grammar handles unbalanced parentheses safely without swallowing following links', () => {
+  assert.deepEqual(linkTargets('[bad](unclosed(foo'), []);
+  assert.deepEqual(linkTargets('[bad](unclosed(foo) [good](ok.md)'), ['ok.md']);
+  assert.deepEqual(linkTargets('[bad](unclosed(foo [good](ok.md)'), ['ok.md']);
+  assert.deepEqual(linkTargets('[bad](foo(bar) extra) [good](ok.md)'), ['ok.md']);
+  assert.deepEqual(linkTargets('[bad](foo(bar)) [good](ok.md)'), ['foo(bar)', 'ok.md']);
+  assert.deepEqual(linkTargets(`[deep](a${'('.repeat(33)}b${')'.repeat(33)}.md) [good](ok.md)`), [
+    'ok.md',
+  ]);
+});
+
+test('the link grammar rejects bracketed destinations containing a newline', () => {
+  assert.deepEqual(linkTargets('[a](<references/one\ntwo.md>) [b](<ok.md>)'), ['ok.md']);
+  assert.deepEqual(linkTargets('[a](<references/one\r\ntwo.md>) [b](<ok.md>)'), ['ok.md']);
+});
+
+test('the link grammar scans adversarial repeated link openers in linear time', () => {
+  for (const [input, expected] of [
+    [']('.repeat(40000), []],
+    ['](('.repeat(40000), []],
+    ['](<'.repeat(40000), []],
+    ['](('.repeat(40000) + ')', []],
+    ['](a'.repeat(40000) + ' x)', []],
+    ['](x ('.repeat(40000) + ')', []],
+    ['](<a'.repeat(40000) + '>)', ['a']],
+  ]) {
+    const start = performance.now();
+    assert.deepEqual(linkTargets(input), expected);
+    assert.ok(performance.now() - start < 250, `took too long on input length ${input.length}`);
+  }
+});
+
+test('check-links accepts ftp, protocol-relative, and balanced-parenthesis local links without false errors', () => {
+  const result = checkSkillLinks(
+    [
+      'See [ftp](ftp://h/f), ![cdn](//cdn.example.com/a.png), [notes](references/notes(1).md),',
+      '[nested](references/foo(a(b)).md), and [![thumb](assets/thumb(1).png)](references/linked(2).md "Title").',
+      'Also [anchor](#top).',
+    ].join('\n'),
+    {
+      'references/notes(1).md': '# Notes\n',
+      'references/foo(a(b)).md': '# Nested\n',
+      'references/linked(2).md': '# Linked\n',
+      'assets/thumb(1).png': 'png',
+    },
+  );
+  assert.equal(result.code, 0, result.output);
+  assert.deepEqual(result.unreachable, []);
+
+  const absolute = checkSkillLinks('[abs](/abs/path.md)', {});
+  assert.equal(absolute.code, 1, absolute.output);
+  assert.match(absolute.output, /absolute link "\/abs\/path\.md"/);
+
+  const missing = checkSkillLinks('[miss](references/missing(1).md)', {});
+  assert.equal(missing.code, 1, missing.output);
+  assert.match(missing.output, /broken link: references\/missing\(1\)\.md/);
+});
+
 test('a percent-encoded destination resolves to the file it names', () => {
   assert.deepEqual(linkPathVariants('references/my%20file.md#frag'), [
     'references/my%20file.md',
