@@ -4,6 +4,17 @@ All notable changes to this plugin are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the plugin uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.5.0] - 2027-01-01
+
+### Added
+
+- **`sbt-schema-registry-plugin` 2.0 (sbt 2) references.** `gatling-build`'s `build-sbt-scala.md`
+  now documents plugin installation, HA `schemaRegistryUrls`, `Compile`/`Test` scoping, `OAuth` and
+  `BearerToken` authentication, code-generator wiring through `schemaRegistrySchemaFiles`, and the
+  download, validate, compatibility, register, and registry-management tasks. `gatling-versions`'s
+  `galaxio-artifacts.md` now records the `1.x` (sbt 1 and 2) vs `2.0.0+` (sbt 2 only, Java 17+)
+  split.
+
 ## [2.4.1] - 2026-12-27
 
 ### Fixed
