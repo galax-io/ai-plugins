@@ -231,6 +231,217 @@ test('skills on disk are gated even when components.skills is undeclared', () =>
   assert.match(result.output, /frontmatter key "model"/);
 });
 
+/** Writes a minimal valid or custom skill under `<pluginDir>/<relDir>/<name>/SKILL.md`. */
+function writeSkill(pluginDir, relDir, name, frontmatter, body = 'Body.') {
+  const skillDir = path.join(pluginDir, relDir, name);
+  mkdirSync(skillDir, { recursive: true });
+  writeFileSync(path.join(skillDir, 'SKILL.md'), `---\n${frontmatter}\n---\n\n${body}\n`);
+  return skillDir;
+}
+
+/** Copies the valid fixture and redirects `demo-plugin` to `components.skills: "./alt-skills/"`. */
+function withAltSkills() {
+  const root = copyFixture('valid');
+  const pluginDir = path.join(root, 'plugins', 'demo-plugin');
+  const metaPath = path.join(pluginDir, 'plugin.meta.json');
+  const meta = JSON.parse(readFileSync(metaPath, 'utf8'));
+  meta.components.skills = './alt-skills/';
+  writeFileSync(metaPath, `${JSON.stringify(meta, null, 2)}\n`);
+  return { root, pluginDir };
+}
+
+test('conventional skills/ is still gated when components.skills points elsewhere', () => {
+  const { root, pluginDir } = withAltSkills();
+  writeSkill(pluginDir, 'alt-skills', 'public-skill', 'name: public-skill\ndescription: Public.');
+  writeSkill(
+    pluginDir,
+    'skills',
+    'hidden-skill',
+    'name: hidden-skill\ndescription: Hidden.\nmodel: sonnet',
+  );
+
+  const result = runScript('check-portability.mjs', root);
+  assert.equal(result.code, 1, result.output);
+  assert.match(result.output, /skills\/hidden-skill\/SKILL\.md: frontmatter key "model"/);
+});
+
+test('check-portability sums description budget and rejects duplicate names across skill directories', () => {
+  const { root, pluginDir } = withAltSkills();
+  rmSync(path.join(pluginDir, 'skills', 'demo-skill'), { recursive: true, force: true });
+  const longDesc = `A${'x'.repeat(799)}`;
+  for (const name of ['alt-one', 'alt-two', 'alt-three']) {
+    writeSkill(pluginDir, 'alt-skills', name, `name: ${name}\ndescription: ${longDesc}`);
+  }
+  for (const name of ['default-one', 'default-two', 'default-three']) {
+    writeSkill(pluginDir, 'skills', name, `name: ${name}\ndescription: ${longDesc}`);
+  }
+
+  const budgetResult = runScript('check-portability.mjs', root);
+  assert.equal(budgetResult.code, 1, budgetResult.output);
+  assert.match(budgetResult.output, /skill descriptions total 4800 chars, over the 4000 budget/);
+
+  const dup = withAltSkills();
+  writeSkill(dup.pluginDir, 'alt-skills', 'shared-skill', 'name: shared-skill\ndescription: Alt.');
+  writeSkill(
+    dup.pluginDir,
+    'skills',
+    'shared-skill',
+    'name: shared-skill\ndescription: Default.\nmodel: sonnet',
+  );
+
+  const dupResult = runScript('check-portability.mjs', dup.root);
+  assert.equal(dupResult.code, 1, dupResult.output);
+  assert.match(dupResult.output, /skills\/shared-skill: duplicate skill name "shared-skill"/);
+  assert.match(dupResult.output, /skills\/shared-skill\/SKILL\.md: frontmatter key "model"/);
+});
+
+test('empty declared components.skills fails even when conventional skills/ is populated', () => {
+  const { root, pluginDir } = withAltSkills();
+  mkdirSync(path.join(pluginDir, 'alt-skills'), { recursive: true });
+  writeSkill(pluginDir, 'skills', 'default-skill', 'name: default-skill\ndescription: Default.');
+
+  const result = runScript('check-portability.mjs', root);
+  assert.equal(result.code, 1, result.output);
+  assert.match(result.output, /alt-skills: components\.skills is set but no skills are present/);
+});
+
+test('sync-manifests rejects duplicate skill names across declared and conventional directories', () => {
+  const within = withAltSkills();
+  writeSkill(
+    within.pluginDir,
+    'alt-skills',
+    'shared-skill',
+    'name: shared-skill\ndescription: Alt.',
+  );
+  writeSkill(
+    within.pluginDir,
+    'skills',
+    'shared-skill',
+    'name: shared-skill\ndescription: Default.',
+  );
+
+  const withinResult = runScript('sync-manifests.mjs', within.root, '--check');
+  assert.equal(withinResult.code, 1, withinResult.output);
+  assert.match(
+    withinResult.output,
+    /plugins\/demo-plugin\/skills\/shared-skill: skill name "shared-skill" is duplicated in plugin "demo-plugin"/,
+  );
+
+  const across = withAltSkills();
+  writeSkill(across.pluginDir, 'alt-skills', 'alt-only', 'name: alt-only\ndescription: Alt.');
+  writeSkill(
+    across.pluginDir,
+    'skills',
+    'hidden-shared',
+    'name: hidden-shared\ndescription: Hidden.',
+  );
+  const otherDir = path.join(across.root, 'plugins', 'other-plugin');
+  mkdirSync(otherDir, { recursive: true });
+  const otherMeta = JSON.parse(readFileSync(path.join(across.pluginDir, 'plugin.meta.json'), 'utf8'));
+  otherMeta.name = 'other-plugin';
+  otherMeta.components.skills = './skills/';
+  writeFileSync(path.join(otherDir, 'plugin.meta.json'), `${JSON.stringify(otherMeta, null, 2)}\n`);
+  writeSkill(otherDir, 'skills', 'hidden-shared', 'name: hidden-shared\ndescription: Other.');
+
+  const acrossResult = runScript('sync-manifests.mjs', across.root, '--check');
+  assert.equal(acrossResult.code, 1, acrossResult.output);
+  assert.match(
+    acrossResult.output,
+    /plugins\/other-plugin\/skills\/hidden-shared: skill name "hidden-shared" already used by plugin "demo-plugin"/,
+  );
+});
+
+test('check-links checks reachability in both declared components.skills and conventional skills/', () => {
+  const { root, pluginDir } = withAltSkills();
+  const altSkill = writeSkill(
+    pluginDir,
+    'alt-skills',
+    'alt-skill',
+    'name: alt-skill\ndescription: Alt.',
+  );
+  mkdirSync(path.join(altSkill, 'references'), { recursive: true });
+  writeFileSync(path.join(altSkill, 'references', 'orphan.md'), '# Alt orphan\n');
+
+  const defaultSkill = writeSkill(
+    pluginDir,
+    'skills',
+    'hidden-skill',
+    'name: hidden-skill\ndescription: Hidden.',
+  );
+  mkdirSync(path.join(defaultSkill, 'references'), { recursive: true });
+  writeFileSync(path.join(defaultSkill, 'references', 'orphan.md'), '# Default orphan\n');
+
+  const result = runScript('check-links.mjs', root);
+  assert.equal(result.code, 1, result.output);
+  assert.match(
+    result.output,
+    /alt-skills\/alt-skill\/references\/orphan\.md: no link from SKILL\.md reaches this file/,
+  );
+  assert.match(
+    result.output,
+    /skills\/hidden-skill\/references\/orphan\.md: no link from SKILL\.md reaches this file/,
+  );
+
+  writeFileSync(path.join(pluginDir, 'plugin.meta.json'), '{not valid json');
+  const unreadable = runScript('check-links.mjs', root);
+  assert.equal(unreadable.code, 1, unreadable.output);
+  assert.match(
+    unreadable.output,
+    /skills\/hidden-skill\/references\/orphan\.md: no link from SKILL\.md reaches this file/,
+  );
+  assert.doesNotMatch(unreadable.output, /SyntaxError|Unexpected token/);
+});
+
+test('check-portability does not claim components.skills is undeclared when it is non-string', () => {
+  for (const badValue of [42, ['./alt-skills/']]) {
+    const root = copyFixture('valid');
+    const pluginDir = path.join(root, 'plugins', 'demo-plugin');
+    const metaPath = path.join(pluginDir, 'plugin.meta.json');
+    const meta = JSON.parse(readFileSync(metaPath, 'utf8'));
+    meta.components.skills = badValue;
+    writeFileSync(metaPath, `${JSON.stringify(meta, null, 2)}\n`);
+    writeSkill(
+      pluginDir,
+      'skills',
+      'hidden-skill',
+      'name: hidden-skill\ndescription: Hidden.\nmodel: sonnet',
+    );
+
+    const result = runScript('check-portability.mjs', root);
+    assert.equal(result.code, 1, result.output);
+    assert.doesNotMatch(result.output, /components\.skills is not declared/);
+    assert.match(result.output, /skills\/hidden-skill\/SKILL\.md: frontmatter key "model"/);
+  }
+});
+
+test('empty string components.skills with populated skills/ is reported as not declared', () => {
+  const root = copyFixture('valid');
+  const metaPath = path.join(root, 'plugins', 'demo-plugin', 'plugin.meta.json');
+  const meta = JSON.parse(readFileSync(metaPath, 'utf8'));
+  meta.components.skills = '';
+  writeFileSync(metaPath, `${JSON.stringify(meta, null, 2)}\n`);
+
+  const result = runScript('check-portability.mjs', root);
+  assert.equal(result.code, 1, result.output);
+  assert.match(result.output, /skills\/ exists on disk but components\.skills is not declared/);
+});
+
+test('symlinked skills pointing to components.skills is not double-counted', () => {
+  const { root, pluginDir } = withAltSkills();
+  rmSync(path.join(pluginDir, 'skills'), { recursive: true, force: true });
+  const longDesc = `A${'x'.repeat(799)}`;
+  for (const name of ['alt-one', 'alt-two', 'alt-three']) {
+    writeSkill(pluginDir, 'alt-skills', name, `name: ${name}\ndescription: ${longDesc}`);
+  }
+  symlinkSync('alt-skills', path.join(pluginDir, 'skills'));
+
+  const portability = runScript('check-portability.mjs', root);
+  assert.equal(portability.code, 0, portability.output);
+
+  const sync = runScript('sync-manifests.mjs', root, '--check');
+  assert.doesNotMatch(sync.output, /duplicated|already used/);
+});
+
 test('one malformed manifest names its plugin and does not abort the run', () => {
   const result = runScript('check-portability.mjs', fixture('invalid-json'));
   assert.equal(result.code, 1);

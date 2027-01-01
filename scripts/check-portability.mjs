@@ -4,6 +4,8 @@
  *
  * The portable core of the Agent Skills standard is `name` + `description` + body.
  * Agent-specific frontmatter is rejected here and belongs in a sidecar instead.
+ * Gates the union of declared `components.skills` and conventional `skills/` because
+ * all three agents load `skills/<name>/SKILL.md` whether or not the manifest points there.
  */
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -17,6 +19,7 @@ import {
   readText,
   resolveRoot,
   run,
+  skillDirectories,
 } from './lib/util.mjs';
 
 const PORTABLE_KEYS = new Set(['name', 'description']);
@@ -53,32 +56,50 @@ run(() => {
     try {
       meta = readJson(entry.metaFile);
     } catch (error) {
-      // One malformed manifest must not hide the problems in every other plugin.
       reporter.error(path.relative(root, entry.metaFile), error.message);
       continue;
     }
 
-    const declared = meta.components?.skills;
-    // All three agents load skills/<name>/SKILL.md by convention, so a skills
-    // directory on disk ships whether or not the manifest declares it. Gate what
-    // exists, not what was declared.
-    const skillsDir = path.resolve(entry.dir, declared ?? './skills/');
-    if (!isDir(skillsDir)) continue;
+    const rawDeclared = meta?.components?.skills;
+    const declared = typeof rawDeclared === 'string' && rawDeclared.length > 0 ? rawDeclared : null;
+    const pluginDir = path.resolve(entry.dir);
+    const declaredDir = declared ? path.resolve(pluginDir, declared) : null;
+    const skillsDirs = skillDirectories(entry, meta);
+    if (skillsDirs.length === 0) continue;
 
-    const skillDirs = listDirs(skillsDir);
-    if (!declared && skillDirs.length > 0) {
+    if ((rawDeclared == null || rawDeclared === '') && listDirs(skillsDirs[0]).length > 0) {
       reporter.error(
         path.relative(root, entry.metaFile),
         'skills/ exists on disk but components.skills is not declared — the skills ship anyway and no manifest points at them',
       );
     }
-    if (declared && skillDirs.length === 0) {
-      reporter.error(path.relative(root, skillsDir), 'components.skills is set but no skills are present');
+    if (
+      declared &&
+      declaredDir.startsWith(pluginDir + path.sep) &&
+      isDir(declaredDir) &&
+      listDirs(declaredDir).length === 0
+    ) {
+      reporter.error(
+        path.relative(root, declaredDir),
+        'components.skills is set but no skills are present',
+      );
     }
 
+    const seenSkills = new Map();
     let descriptionBudget = 0;
-    for (const skillName of skillDirs) {
-      descriptionBudget += checkSkill(root, skillsDir, skillName, reporter);
+    for (const skillsDir of skillsDirs) {
+      for (const skillName of listDirs(skillsDir)) {
+        const previous = seenSkills.get(skillName);
+        if (previous) {
+          reporter.error(
+            path.relative(root, path.join(skillsDir, skillName)),
+            `duplicate skill name "${skillName}" also present in ${path.relative(root, previous)}`,
+          );
+        } else {
+          seenSkills.set(skillName, path.join(skillsDir, skillName));
+        }
+        descriptionBudget += checkSkill(root, skillsDir, skillName, reporter);
+      }
     }
 
     if (descriptionBudget > MAX_PLUGIN_DESCRIPTION_BUDGET) {

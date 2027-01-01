@@ -17,7 +17,6 @@ import {
   PACKAGE_ROOT,
   Reporter,
   hasFlag,
-  isDir,
   listDirs,
   listPlugins,
   readJson,
@@ -25,6 +24,7 @@ import {
   resolveRoot,
   run,
   serialize,
+  skillDirectories,
 } from './lib/util.mjs';
 
 const CLAUDE_MANIFEST_SCHEMA = 'https://json.schemastore.org/claude-code-plugin-manifest.json';
@@ -154,22 +154,24 @@ function checkComponentPaths(root, dir, meta, reporter) {
   }
 }
 
+/**
+ * Collects skill names across the union of declared `components.skills` and conventional `skills/`
+ * so collisions within a plugin or across plugins are rejected before emitting manifests.
+ */
 function collectSkillNames(root, entry, meta, skillOwners, reporter) {
-  // Skills on disk ship whether or not the manifest declares them, so collisions
-  // are collected from the conventional location too. check-portability.mjs
-  // separately reports the undeclared directory.
-  const skillsDir = path.resolve(entry.dir, meta.components?.skills ?? './skills/');
-  if (!isDir(skillsDir)) return;
-  for (const skill of listDirs(skillsDir)) {
-    const previous = skillOwners.get(skill);
-    if (previous) {
-      reporter.error(
-        path.relative(root, path.join(skillsDir, skill)),
-        `skill name "${skill}" already used by plugin "${previous}"`,
-      );
-      continue;
+  for (const skillsDir of skillDirectories(entry, meta)) {
+    for (const skill of listDirs(skillsDir)) {
+      const previous = skillOwners.get(skill);
+      if (previous) {
+        const message =
+          previous === entry.name
+            ? `skill name "${skill}" is duplicated in plugin "${entry.name}"`
+            : `skill name "${skill}" already used by plugin "${previous}"`;
+        reporter.error(path.relative(root, path.join(skillsDir, skill)), message);
+        continue;
+      }
+      skillOwners.set(skill, entry.name);
     }
-    skillOwners.set(skill, entry.name);
   }
 }
 
