@@ -32,6 +32,7 @@ import {
   readText,
   resolveRoot,
   run,
+  skillDirectories,
   walk,
 } from './lib/util.mjs';
 
@@ -114,21 +115,31 @@ function checkManifest(root, file, reporter) {
 }
 
 /**
- * Gates the `skills/` directory that exists on disk, not the one the manifest
- * declares — all three agents load `skills/<name>/SKILL.md` by convention, so an
- * undeclared or redirected tree ships anyway. `listPlugins` reports a directory
+ * Gates the union of declared `components.skills` (when readable from `plugin.meta.json`) and the
+ * conventional `skills/` directory on disk — all three agents load `skills/<name>/SKILL.md` by
+ * convention, so an undeclared or redirected tree ships anyway. `listPlugins` reports a directory
  * with no plugin.meta.json, so an unreadable plugin cannot pass silently here.
  */
 function checkReachability(root, reporter) {
   const { plugins, errors } = listPlugins(root);
   for (const { file, message } of errors) reporter.error(file, message);
 
-  for (const { dir } of plugins) {
-    const skillsDir = path.join(dir, 'skills');
-    if (!isDir(skillsDir)) continue;
-    for (const skill of listDirs(skillsDir)) {
-      checkSkill(root, path.join(skillsDir, skill), reporter);
+  for (const entry of plugins) {
+    const meta = readMetaIfObject(entry.metaFile);
+    for (const skillsDir of skillDirectories(entry, meta)) {
+      for (const skill of listDirs(skillsDir)) {
+        checkSkill(root, path.join(skillsDir, skill), reporter);
+      }
     }
+  }
+}
+
+function readMetaIfObject(file) {
+  try {
+    const parsed = readJson(file);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
   }
 }
 

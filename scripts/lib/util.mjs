@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -60,6 +60,40 @@ export function listDirs(dir) {
     .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
     .map((entry) => entry.name)
     .sort();
+}
+
+function realPath(target) {
+  try {
+    return realpathSync.native(target);
+  } catch {
+    return target;
+  }
+}
+
+/**
+ * Resolved existing skill directories for a plugin: declared `components.skills` (when inside the
+ * plugin directory) combined with the conventional `./skills/`, deduplicated by real path.
+ */
+export function skillDirectories(entry, meta) {
+  const pluginDir = path.resolve(entry.dir);
+  const inside = (target) => target.startsWith(pluginDir + path.sep);
+  const candidates = [];
+  const declared = meta?.components?.skills;
+  if (typeof declared === 'string' && declared.length > 0) {
+    const resolved = path.resolve(pluginDir, declared);
+    if (inside(resolved)) candidates.push(resolved);
+  }
+  candidates.push(path.resolve(pluginDir, 'skills'));
+  const seen = new Set();
+  const out = [];
+  for (const dir of candidates) {
+    if (!isDir(dir)) continue;
+    const key = realPath(dir);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(dir);
+  }
+  return out;
 }
 
 /** Plugin directories under <root>/plugins. A directory without plugin.meta.json is an error, not a skip. */
