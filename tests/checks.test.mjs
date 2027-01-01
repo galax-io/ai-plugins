@@ -1839,3 +1839,146 @@ test('semver comparison follows precedence rules for prereleases', () => {
   assert.equal(compareSemver('1.0.0+b2', '1.0.0+b1'), 0);
   assert.throws(() => compareSemver('1.0.0.5', '1.0.0'), /unparseable/);
 });
+
+/**
+ * Runs check-version-bump against a throwaway git repository whose `main` commit holds
+ * `baseFiles` and whose `HEAD` commit replaces the tracked tree with `headFiles`.
+ */
+function checkVersionBump(baseFiles, headFiles) {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'gpk-'));
+  test.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd: root });
+  const writeTree = (files) => {
+    for (const [rel, content] of Object.entries(files)) {
+      const file = path.join(root, rel);
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, content);
+    }
+  };
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.email', 'test@example.com');
+  git('config', 'user.name', 'Test');
+  git('config', 'commit.gpgsign', 'false');
+  writeTree(baseFiles);
+  git('add', '-A');
+  git('commit', '-q', '-m', 'base');
+  git('checkout', '-q', '-b', 'change');
+  for (const rel of Object.keys(baseFiles)) {
+    if (!(rel in headFiles)) rmSync(path.join(root, rel), { force: true });
+  }
+  writeTree(headFiles);
+  git('add', '-A');
+  git('commit', '-q', '-m', 'change');
+  return runScript('check-version-bump.mjs', root, '--base', 'main');
+}
+
+const DEMO_PLUGIN_BASE = {
+  'plugins/demo/plugin.meta.json': JSON.stringify({ name: 'demo', version: '1.0.0' }),
+  'plugins/demo/CHANGELOG.md': '# Changelog\n\n## [1.0.0]\n\n- Initial release.\n',
+};
+
+test('check-version-bump rejects a modified plugin whose plugin.meta.json is invalid JSON at HEAD', () => {
+  const { code, output } = checkVersionBump(DEMO_PLUGIN_BASE, {
+    ...DEMO_PLUGIN_BASE,
+    'plugins/demo/plugin.meta.json': '{not valid json',
+  });
+  assert.equal(code, 1, output);
+  assert.match(
+    output,
+    /plugins\/demo\/plugin\.meta\.json: plugin directory changed but plugin\.meta\.json is unreadable at HEAD/,
+  );
+});
+
+test('check-version-bump rejects a modified plugin whose version key is removed at HEAD', () => {
+  const { code, output } = checkVersionBump(DEMO_PLUGIN_BASE, {
+    ...DEMO_PLUGIN_BASE,
+    'plugins/demo/plugin.meta.json': JSON.stringify({ name: 'demo' }),
+  });
+  assert.equal(code, 1, output);
+  assert.match(
+    output,
+    /plugins\/demo\/plugin\.meta\.json: plugin directory changed but plugin\.meta\.json is unreadable at HEAD/,
+  );
+});
+
+test('check-version-bump rejects a modified plugin whose version is not a string at HEAD', () => {
+  const { code, output } = checkVersionBump(DEMO_PLUGIN_BASE, {
+    ...DEMO_PLUGIN_BASE,
+    'plugins/demo/plugin.meta.json': JSON.stringify({ name: 'demo', version: 2 }),
+  });
+  assert.equal(code, 1, output);
+  assert.match(
+    output,
+    /plugins\/demo\/plugin\.meta\.json: plugin directory changed but plugin\.meta\.json is unreadable at HEAD/,
+  );
+});
+
+test('check-version-bump passes when a plugin directory is deleted', () => {
+  const { code, output } = checkVersionBump(
+    {
+      ...DEMO_PLUGIN_BASE,
+      'README.md': '# Plugins\n',
+    },
+    {
+      'README.md': '# Plugins\n',
+    },
+  );
+  assert.equal(code, 0, output);
+  assert.match(output, /check-version-bump: ok/);
+});
+
+test('check-version-bump rejects a changed plugin whose plugin.meta.json is absent on both sides', () => {
+  const { code, output } = checkVersionBump(
+    { 'plugins/demo/README.md': '# Demo\n' },
+    { 'plugins/demo/README.md': '# Demo updated\n' },
+  );
+  assert.equal(code, 1, output);
+  assert.match(
+    output,
+    /plugins\/demo\/plugin\.meta\.json: plugin directory changed but plugin\.meta\.json is unreadable at HEAD/,
+  );
+});
+
+test('check-version-bump rejects deleting only plugin.meta.json while other plugin files remain', () => {
+  const { code, output } = checkVersionBump(DEMO_PLUGIN_BASE, {
+    'plugins/demo/CHANGELOG.md': DEMO_PLUGIN_BASE['plugins/demo/CHANGELOG.md'],
+  });
+  assert.equal(code, 1, output);
+  assert.match(
+    output,
+    /plugins\/demo\/plugin\.meta\.json: plugin directory changed but plugin\.meta\.json is unreadable at HEAD/,
+  );
+});
+
+test('check-version-bump rejects a modified plugin whose version is whitespace-only at HEAD', () => {
+  const { code, output } = checkVersionBump(DEMO_PLUGIN_BASE, {
+    ...DEMO_PLUGIN_BASE,
+    'plugins/demo/plugin.meta.json': JSON.stringify({ name: 'demo', version: '  ' }),
+  });
+  assert.equal(code, 1, output);
+  assert.match(
+    output,
+    /plugins\/demo\/plugin\.meta\.json: plugin directory changed but plugin\.meta\.json is unreadable at HEAD/,
+  );
+});
+
+test('check-version-bump rejects a modified plugin whose plugin.meta.json is empty at HEAD', () => {
+  const { code, output } = checkVersionBump(DEMO_PLUGIN_BASE, {
+    ...DEMO_PLUGIN_BASE,
+    'plugins/demo/plugin.meta.json': '',
+  });
+  assert.equal(code, 1, output);
+  assert.match(
+    output,
+    /plugins\/demo\/plugin\.meta\.json: plugin directory changed but plugin\.meta\.json is unreadable at HEAD/,
+  );
+});
+
+test('check-version-bump reports an unparseable semver version with the manifest path', () => {
+  const { code, output } = checkVersionBump(DEMO_PLUGIN_BASE, {
+    ...DEMO_PLUGIN_BASE,
+    'plugins/demo/plugin.meta.json': JSON.stringify({ name: 'demo', version: 'not-a-semver' }),
+  });
+  assert.equal(code, 1, output);
+  assert.match(output, /plugins\/demo\/plugin\.meta\.json: unparseable version: not-a-semver/);
+});

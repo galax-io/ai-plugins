@@ -34,26 +34,30 @@ run(() => {
 
   for (const name of [...touched].sort()) {
     const metaPath = `plugins/${name}/plugin.meta.json`;
-    const current = readVersion(root, 'HEAD', metaPath);
-    const previous = readVersion(root, base, metaPath);
+    const currentText = readFile(root, 'HEAD', metaPath);
+    const previousText = readFile(root, base, metaPath);
+    const current = currentText === null ? null : parseVersion(currentText);
 
-    // Removing a plugin also touches plugins/<n>/, but there is nothing left to
-    // bump and no changelog to write. Only a manifest that exists on neither side
-    // is a real problem.
     if (!current) {
-      if (!previous) {
+      if (currentText !== null || previousText === null || hasFilesAtHead(root, `plugins/${name}/`)) {
         reporter.error(metaPath, 'plugin directory changed but plugin.meta.json is unreadable at HEAD');
       }
       continue;
     }
 
-    // A new plugin has no version to outrank, but it still owes a changelog.
-    if (previous && compareSemver(current, previous) <= 0) {
-      reporter.error(metaPath, `version ${current} must be greater than ${previous} on ${base}`);
+    const previous = previousText === null ? null : parseVersion(previousText);
+
+    if (previous) {
+      try {
+        if (compareSemver(current, previous) <= 0) {
+          reporter.error(metaPath, `version ${current} must be greater than ${previous} on ${base}`);
+        }
+      } catch (error) {
+        reporter.error(metaPath, error.message);
+        continue;
+      }
     }
-    // The entry for the new version is what the users of the plugin read, so this gate proves it exists before the
-    // merge. Checking the section rather than "was CHANGELOG.md touched" is what makes that guarantee: a touched file
-    // with the heading still naming the old version passes the weaker check and ships a version without its entry.
+
     const changelog = `plugins/${name}/CHANGELOG.md`;
     const entry = readFile(root, 'HEAD', changelog);
     if (!entry) {
@@ -84,11 +88,16 @@ function git(root, args) {
   return execFileSync('git', args, { cwd: root, encoding: 'utf8' });
 }
 
-function readVersion(root, ref, file) {
-  const text = readFile(root, ref, file);
-  if (!text) return null;
+/** True when `dir` still has at least one tracked file at `HEAD`. */
+function hasFilesAtHead(root, dir) {
+  return git(root, ['ls-tree', '-r', '--name-only', 'HEAD', '--', dir]).trim() !== '';
+}
+
+/** Version string from manifest JSON, or null when unparseable or missing a usable version. */
+function parseVersion(text) {
   try {
-    return JSON.parse(text).version ?? null;
+    const version = JSON.parse(text)?.version;
+    return typeof version === 'string' && version.trim() !== '' ? version : null;
   } catch {
     return null;
   }
