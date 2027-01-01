@@ -73,13 +73,19 @@ schemaRegistryCleanup  := true
 - **URLs and SchemaContexts:** `schemaRegistryUrls` is a failover list for one registry (the next URL is tried if one fails). To work inside a SchemaContext, append `/contexts/.<name>` to the URL (for example `Seq("https://registry.example.com/contexts/.dev")`): all URLs in the list must name the same context, and subjects use plain names inside it. Without a context in the URL, context subjects are listed and matched by their full name (`:.dev:orders-value`).
 - **Scopes and folders:** keys apply to `Compile` and `Test`. A bare setting sets both; `Test /` overrides it and inherits nothing from `Compile /`. A bare task runs `Compile`. Default folders sit under each project's `target` (`schemas` for `Compile`, `test-schemas` for `Test`); never share a folder between `Compile` and `Test` or across projects.
 - **Cleanup:** `schemaRegistryCleanup` defaults to `false`. Set it to `true` to remove stale files written by the plugin that have not been modified since (avoids `Can't redefine` errors when `latest` or `matching` resolves a new version).
-- **Auth (`Option[SchemaRegistryAuth]`):** keep secrets in environment variables:
+- **Auth (`Option[SchemaRegistryAuth]`):** choose one alternative and keep secrets in environment variables:
+
+  Basic auth:
 
   ```scala
   schemaRegistryAuth := sys.env.get("SCHEMA_REGISTRY_USER").map { user =>
     SchemaRegistryAuth.BasicAuth(user, sys.env("SCHEMA_REGISTRY_PASSWORD"))
   }
+  ```
 
+  OAuth:
+
+  ```scala
   schemaRegistryAuth := Some(
     SchemaRegistryAuth.OAuth(
       tokenEndpoint = "https://idp.example.com/oauth2/token",
@@ -87,7 +93,11 @@ schemaRegistryCleanup  := true
       clientSecret = sys.env("SCHEMA_REGISTRY_CLIENT_SECRET"),
     ),
   )
+  ```
 
+  Bearer token:
+
+  ```scala
   schemaRegistryAuth := Some(SchemaRegistryAuth.BearerToken(sys.env("SCHEMA_REGISTRY_TOKEN")))
   ```
 
